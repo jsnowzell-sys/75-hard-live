@@ -1,0 +1,211 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { createClient } from "@supabase/supabase-js";
+import { Activity, BookOpen, Camera, Check, ChevronRight, Droplets, Dumbbell, Flame, LogOut, Plus, ShieldCheck, Users } from "lucide-react";
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+const today = () => new Date().toLocaleDateString("en-CA");
+const blankLog = () => ({ water_oz: 0, workout1_minutes: 0, workout1_type: "Outdoor walk", workout1_outdoor: true, workout2_minutes: 0, workout2_type: "Strength training", reading_pages: 0, reading_book: "", diet_completed: false, food_notes: "", progress_photo_path: null, food_photo_paths: [] });
+const tasksDone = l => [Number(l.water_oz) >= 128, Number(l.workout1_minutes) >= 45 && l.workout1_outdoor, Number(l.workout2_minutes) >= 45, Number(l.reading_pages) >= 10, !!l.diet_completed, !!l.progress_photo_path].filter(Boolean).length;
+const dayComplete = l => tasksDone(l) === 6;
+
+function App() {
+  const [session, setSession] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [authMode, setAuthMode] = useState("signup");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [message, setMessage] = useState("");
+  const [groups, setGroups] = useState([]);
+  const [activeGroup, setActiveGroup] = useState(null);
+  const [members, setMembers] = useState([]);
+  const [groupName, setGroupName] = useState("THE DAILY GRIND");
+  const [inviteCode, setInviteCode] = useState("");
+  const [tab, setTab] = useState("today");
+  const [startDate, setStartDate] = useState(today());
+  const [log, setLog] = useState(blankLog());
+  const [history, setHistory] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState("");
+  const [foodPreviews, setFoodPreviews] = useState([]);
+  const [memberStatus, setMemberStatus] = useState([]);
+
+  useEffect(() => {
+    if (!supabase) { setLoading(false); return; }
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => { if (session) bootstrap(); }, [session]);
+
+  async function bootstrap() {
+    setLoading(true); setMessage("");
+    const uid = session.user.id;
+    const { data: profile } = await supabase.from("profiles").select("*").eq("id", uid).maybeSingle();
+    if (!profile) await supabase.from("profiles").upsert({ id: uid, display_name: displayName || session.user.email?.split("@")[0] || "Member" });
+    const { data: memberships, error } = await supabase.from("group_members").select("group_id, start_date, groups(id,name,invite_code,owner_id)").eq("user_id", uid);
+    if (error) setMessage(error.message);
+    const gs = (memberships || []).map(m => ({ ...m.groups, start_date: m.start_date }));
+    setGroups(gs);
+    if (gs.length) {
+      const selected = gs[0];
+      setActiveGroup(selected); setGroupName(selected.name); setStartDate(selected.start_date || today());
+      await loadMembers(selected.id);
+    } else { setActiveGroup(null); setMembers([]); }
+    await loadLog();
+    setLoading(false);
+  }
+
+  async function loadMembers(groupId) {
+    const { data, error } = await supabase.from("group_members").select("user_id, start_date, profiles(display_name)").eq("group_id", groupId);
+    if (error) { setMessage(error.message); return; }
+    setMembers((data || []).map(m => ({ id: m.user_id, name: m.profiles?.display_name || "Member", start_date: m.start_date })));
+    const { data: statuses } = await supabase.from("group_checkins").select("user_id, log_date, completed, tasks_done, day_number").eq("group_id", groupId);
+    setMemberStatus(statuses || []);
+  }
+
+  async function loadLog() {
+    const { data } = await supabase.from("daily_logs").select("*").eq("log_date", today()).maybeSingle();
+    setLog(data ? { ...blankLog(), ...data } : blankLog());
+    const { data: rows } = await supabase.from("daily_logs").select("*").order("log_date", { ascending: false }).limit(75);
+    setHistory(rows || []);
+    if (data?.progress_photo_path) loadPrivatePhoto(data.progress_photo_path, setPhotoPreview);
+    if (data?.food_photo_paths?.length) setFoodPreviews(data.food_photo_paths);
+  }
+
+  async function loadPrivatePhoto(path, setter) {
+    const { data } = await supabase.storage.from("private-photos").createSignedUrl(path, 300);
+    if (data?.signedUrl) setter(data.signedUrl);
+  }
+
+  async function signIn(e) {
+    e.preventDefault(); setBusy(true); setMessage("");
+    const result = authMode === "signup"
+      ? await supabase.auth.signUp({ email, password, options: { data: { display_name: displayName } } })
+      : await supabase.auth.signInWithPassword({ email, password });
+    const { error, data } = result;
+    setBusy(false);
+    if (error) setMessage(error.message);
+    else if (authMode === "signup" && !data.session) setMessage("Check your email to confirm your account, then sign in.");
+    else setMessage("");
+  }
+
+  async function createGroup(e) {
+    e.preventDefault(); setBusy(true); setMessage("");
+    const code = crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase();
+    const { data: g, error } = await supabase.from("groups").insert({ name: groupName.trim() || "THE DAILY GRIND", invite_code: code, owner_id: session.user.id }).select().single();
+    if (error) { setMessage(error.message); setBusy(false); return; }
+    const { error: me } = await supabase.from("group_members").insert({ group_id: g.id, user_id: session.user.id, role: "owner", start_date: today() });
+    setBusy(false);
+    if (me) setMessage(me.message); else await bootstrap();
+  }
+
+  async function joinGroup(e) {
+    e.preventDefault(); setBusy(true); setMessage("");
+    const { error } = await supabase.rpc("join_group_by_code", { invite_code_input: inviteCode.trim().toUpperCase() });
+    setBusy(false);
+    if (error) setMessage(error.message); else { setInviteCode(""); await bootstrap(); }
+  }
+
+  async function updateLog(patch) { setLog(v => ({ ...v, ...patch })); }
+
+  async function uploadFile(file, kind) {
+    if (!file) return null;
+    if (!file.type.startsWith("image/")) throw new Error("Please choose an image file.");
+    if (file.size > 8 * 1024 * 1024) throw new Error("Images must be 8 MB or smaller.");
+    const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
+    const path = `${session.user.id}/${today()}/${kind}-${crypto.randomUUID()}.${ext}`;
+    const { error } = await supabase.storage.from("private-photos").upload(path, file, { contentType: file.type, upsert: false });
+    if (error) throw error;
+    return path;
+  }
+
+  async function saveDay(e) {
+    e.preventDefault(); setBusy(true); setMessage("");
+    try {
+      const payload = { ...log, user_id: session.user.id, log_date: today(), updated_at: new Date().toISOString() };
+      const { data, error } = await supabase.from("daily_logs").upsert(payload, { onConflict: "user_id,log_date" }).select().single();
+      if (error) throw error;
+      if (activeGroup) {
+        const offset = Math.floor((new Date(today() + "T12:00:00") - new Date(startDate + "T12:00:00")) / 86400000) + 1;
+        const { error: checkinError } = await supabase.from("group_checkins").upsert({
+          group_id: activeGroup.id, user_id: session.user.id, log_date: today(),
+          completed: dayComplete(data), tasks_done: tasksDone(data), day_number: Math.max(1, Math.min(75, offset))
+        }, { onConflict: "group_id,user_id,log_date" });
+        if (checkinError) throw checkinError;
+      }
+      setMessage("Today's progress saved.");
+      await loadLog();
+      if (activeGroup) await loadMembers(activeGroup.id);
+    } catch (err) { setMessage(err.message || "Could not save your progress."); }
+    setBusy(false);
+  }
+
+  async function handlePhoto(file, kind) {
+    if (!file) return;
+    setBusy(true); setMessage("");
+    try {
+      const path = await uploadFile(file, kind);
+      if (kind === "progress") {
+        await updateLog({ progress_photo_path: path });
+        await loadPrivatePhoto(path, setPhotoPreview);
+      } else {
+        const paths = [...(log.food_photo_paths || []), path];
+        await updateLog({ food_photo_paths: paths });
+        const urls = await Promise.all(paths.map(async p => {
+          const { data } = await supabase.storage.from("private-photos").createSignedUrl(p, 300);
+          return data?.signedUrl;
+        }));
+        setFoodPreviews(urls.filter(Boolean));
+      }
+      setMessage("Private photo uploaded. Save your day to record the entry.");
+    } catch (err) { setMessage(err.message || "Photo upload failed."); }
+    setBusy(false);
+  }
+
+  async function signOut() { await supabase.auth.signOut(); setGroups([]); setActiveGroup(null); }
+
+  const challengeDay = useMemo(() => Math.max(1, Math.min(75, Math.floor((new Date(today()+"T12:00:00") - new Date(startDate+"T12:00:00")) / 86400000) + 1)), [startDate]);
+  const completedDays = history.filter(dayComplete).length;
+  const percent = Math.round(completedDays / 75 * 100);
+
+  if (!supabase) return <SetupScreen />;
+  if (loading) return <div className="center-screen"><div className="spinner"/><p>LOADING YOUR CHALLENGE</p></div>;
+  if (!session) return <main className="auth-wrap"><div className="brand"><span>75</span>.HARD</div><p className="eyebrow">DISCIPLINE / DAILY</p><h1>SHOW UP.<br/><em>EVERY DAY.</em></h1><div className="auth-card"><h2>{authMode === "signup" ? "CREATE YOUR ACCOUNT" : "WELCOME BACK"}</h2><form onSubmit={signIn}>{authMode === "signup" && <input placeholder="Your name" value={displayName} onChange={e=>setDisplayName(e.target.value)} required/>}<input type="email" placeholder="Email address" value={email} onChange={e=>setEmail(e.target.value)} required/><input type="password" placeholder="Password (at least 8 characters)" minLength="8" value={password} onChange={e=>setPassword(e.target.value)} required/><button className="primary" disabled={busy}>{busy ? "PLEASE WAIT…" : authMode === "signup" ? "CREATE ACCOUNT" : "SIGN IN"} <ChevronRight size={16}/></button></form><button className="text-button" onClick={()=>setAuthMode(authMode==="signup"?"login":"signup")}>{authMode==="signup"?"Already have an account? Sign in":"New here? Create an account"}</button>{message && <p className="notice">{message}</p>}</div><p className="fineprint"><ShieldCheck size={14}/> Your photos are private to your account.</p></main>;
+
+  return <main className="app-shell">
+    <header className="topbar"><div><div className="eyebrow">DISCIPLINE / DAILY</div><div className="brand">75<span>.HARD</span></div></div><button className="icon-button" onClick={signOut} title="Sign out"><LogOut size={18}/></button></header>
+    {!activeGroup ? <section className="onboard">
+      <div className="hero-card"><p className="eyebrow">YOUR NEXT 75 DAYS</p><h1>NO ZERO<br/><em>DAYS.</em></h1><p>Build your challenge and bring your crew along.</p></div>
+      <form className="panel form-stack" onSubmit={createGroup}><h2>CREATE A GROUP</h2><input value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Group name" required/><button className="primary" disabled={busy}>CREATE GROUP <ChevronRight size={16}/></button></form>
+      <form className="panel form-stack" onSubmit={joinGroup}><h2>JOIN A GROUP</h2><input value={inviteCode} onChange={e=>setInviteCode(e.target.value)} placeholder="Enter invite code" required/><button className="secondary" disabled={busy}>JOIN THE CREW</button></form>
+      {message && <p className="notice">{message}</p>}
+    </section> : <>
+      <section className="hero-card">
+        <div className="hero-head"><div><p className="eyebrow">YOUR MISSION</p><h1>NO ZERO<br/><em>DAYS.</em></h1></div><div className="progress-ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42"/><circle className="ring-value" cx="50" cy="50" r="42" style={{strokeDashoffset:264-(264*percent/100)}}/></svg><div><b>{percent}%</b><small>COMPLETE</small></div></div></div>
+        <div className="stats"><div><small>DAYS COMPLETED</small><b>{completedDays}</b></div><div><small>DAYS LEFT</small><b>{75-completedDays}</b></div><div><small>TODAY</small><b>{challengeDay}<span>/75</span></b></div></div>
+      </section>
+      <section className="panel calendar-panel"><div className="section-heading"><div><h2>THE 75 DAY RUN</h2><p>YOUR JOURNEY AT A GLANCE</p></div><span className="tag">DAY {challengeDay}</span></div><div className="calendar">{Array.from({length:75},(_,i)=>{const d=new Date(startDate+"T12:00:00");d.setDate(d.getDate()+i);const key=d.toLocaleDateString("en-CA");const row=history.find(x=>x.log_date===key);const complete=row&&dayComplete(row);return <div key={i} className={`day-dot ${complete?"done":i+1===challengeDay?"current":""}`} title={`Day ${i+1}`}>{complete?<Check size={13}/>:i+1}</div>})}</div><div className="legend"><span><i className="green-dot"/> COMPLETE</span><span><i className="white-dot"/> TODAY</span><span><i className="grey-dot"/> UPCOMING</span></div></section>
+      <nav className="tabs"><button className={tab==="today"?"selected":""} onClick={()=>setTab("today")}>TODAY</button><button className={tab==="crew"?"selected":""} onClick={()=>setTab("crew")}>THE CREW</button><button className={tab==="history"?"selected":""} onClick={()=>setTab("history")}>HISTORY</button></nav>
+      {tab==="today" && <form onSubmit={saveDay} className="daily-form">
+        <div className="daily-title"><div><h2>WIN THE DAY.</h2><p>{new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</p></div><div className="score">{tasksDone(log)}/6 <small>STANDARDS</small></div></div>
+        <section className="panel"><div className="section-heading"><div className="task-title"><Droplets/> <h3>01. HYDRATION</h3></div><span className="tag">128 OZ</span></div><div className="water-total"><b>{log.water_oz}</b><span> / 128 OZ</span></div><div className="bar"><i style={{width:`${Math.min(100,log.water_oz/128*100)}%`}}/></div><div className="quick-add">{[8,16,24,32].map(v=><button type="button" key={v} onClick={()=>updateLog({water_oz:Number(log.water_oz)+v})}>+{v}</button>)}</div><input type="number" min="0" value={log.water_oz} onChange={e=>updateLog({water_oz:Number(e.target.value)})} aria-label="Water ounces"/></section>
+        <section className="panel"><div className="task-title"><Dumbbell/><h3>02. MOVEMENT</h3></div><p className="subcopy">TWO 45-MINUTE WORKOUTS · ONE OUTDOORS</p><div className="field-row"><label>Workout one — outdoors<select value={log.workout1_type} onChange={e=>updateLog({workout1_type:e.target.value})}><option>Outdoor walk</option><option>Run</option><option>Cycle</option><option>Hike</option><option>Other outdoor</option></select></label><label>Minutes<input type="number" min="0" value={log.workout1_minutes} onChange={e=>updateLog({workout1_minutes:Number(e.target.value)})}/></label></div><div className="field-row"><label>Workout two<select value={log.workout2_type} onChange={e=>updateLog({workout2_type:e.target.value})}><option>Strength training</option><option>Running</option><option>Walking</option><option>HIIT</option><option>Yoga</option><option>Other</option></select></label><label>Minutes<input type="number" min="0" value={log.workout2_minutes} onChange={e=>updateLog({workout2_minutes:Number(e.target.value)})}/></label></div><p className="hint">The sessions should be at least 3 hours apart.</p></section>
+        <section className="panel"><div className="task-title"><BookOpen/><h3>03. KNOWLEDGE</h3></div><p className="subcopy">10 PAGES OF NON-FICTION READING</p><input placeholder="Book title" value={log.reading_book} onChange={e=>updateLog({reading_book:e.target.value})}/><label className="full-label">Pages read<input type="number" min="0" value={log.reading_pages} onChange={e=>updateLog({reading_pages:Number(e.target.value)})}/></label></section>
+        <section className="panel"><div className="task-title"><Flame/><h3>04. NUTRITION</h3></div><p className="subcopy">FOLLOW YOUR CHOSEN DIET · NO CHEAT MEALS OR ALCOHOL</p><label className="check-row"><input type="checkbox" checked={log.diet_completed} onChange={e=>updateLog({diet_completed:e.target.checked})}/> I followed my diet today</label><textarea placeholder="Optional private food notes" value={log.food_notes} onChange={e=>updateLog({food_notes:e.target.value})}/></section>
+        <section className="panel"><div className="task-title"><Camera/><h3>05. PERSONAL PHOTOS</h3></div><p className="subcopy">PRIVATE TO YOU — NEVER SHARED WITH THE GROUP</p><label className="upload-button"> <Camera size={17}/> UPLOAD PROGRESS PHOTO<input type="file" accept="image/*" capture="environment" onChange={e=>handlePhoto(e.target.files?.[0],"progress")}/></label>{photoPreview&&<img className="preview" src={photoPreview} alt="Your private progress photo"/>}<label className="upload-button">UPLOAD FOOD PHOTOS<input type="file" accept="image/*" multiple onChange={async e=>{for(const f of Array.from(e.target.files||[]))await handlePhoto(f,"food")}}/></label><div className="photo-grid">{foodPreviews.map((url,i)=><img key={i} src={url} alt="Private food journal photo"/>)}</div></section>
+        <div className="save-row"><button className="primary" disabled={busy}>{busy?"SAVING…":"SAVE TODAY'S PROGRESS"} <ChevronRight size={17}/></button>{message&&<p className="notice">{message}</p>}</div>
+      </form>}
+      {tab==="crew" && <section className="panel crew-panel"><p className="eyebrow">ACCOUNTABILITY / TOGETHER</p><h2>STRONGER <em>TOGETHER.</em></h2><p className="subcopy">{activeGroup.name}</p><div className="invite"><small>YOUR GROUP INVITE CODE</small><b>{activeGroup.invite_code}</b><button onClick={()=>navigator.clipboard?.writeText(activeGroup.invite_code)}>COPY CODE</button></div><h3>THE LEADERBOARD</h3>{members.map(m=>{const rows=memberStatus.filter(s=>s.user_id===m.id);const n=rows.filter(s=>s.completed).length;return <div className="member-row" key={m.id}><div className="avatar">{m.name.slice(0,1).toUpperCase()}</div><div className="member-info"><b>{m.name}{m.id===session.user.id?" (YOU)":""}</b><div className="bar"><i style={{width:`${Math.min(100,n/75*100)}%`}}/></div></div><strong>{n}/75</strong></div>})}<p className="hint">Group members can see challenge completion status only. Your food notes and photos stay private.</p></section>}
+      {tab==="history" && <section className="panel"><h2>YOUR ARCHIVE.</h2>{history.length?history.map(row=><div className="history-row" key={row.id}><span>{row.log_date}</span><b className={dayComplete(row)?"green-text":""}>{dayComplete(row)?"COMPLETE":`${tasksDone(row)}/6`}</b></div>):<p className="subcopy">Your saved days will appear here.</p>}<label className="full-label">Challenge start date<input type="date" value={startDate} onChange={async e=>{setStartDate(e.target.value);if(activeGroup)await supabase.from("group_members").update({start_date:e.target.value}).eq("group_id",activeGroup.id).eq("user_id",session.user.id)}}/></label></section>}
+      <p className="privacy-note"><ShieldCheck size={14}/> Private uploads. Shared accountability.</p>
+    </>}
+    {message && activeGroup && <div className="toast" role="status">{message}</div>}
+  </main>;
+}
+
+function SetupScreen(){return <main className="center-screen setup"><div className="brand">75<span>.HARD</span></div><h1>ONE LAST SETUP STEP.</h1><p>Add your Supabase project URL and publishable/anon key to a local <code>.env</code> file. See the README for the full deployment guide.</p><p className="notice">The app is not connected to a database yet.</p></main>}
+export default App;
