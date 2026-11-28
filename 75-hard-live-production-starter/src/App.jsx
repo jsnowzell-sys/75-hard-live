@@ -32,12 +32,7 @@ function App() {
   const [foodPreviews, setFoodPreviews] = useState([]);
   const [memberStatus, setMemberStatus] = useState([]);
 
-  useEffect(() => {
-    if (!supabase) { setLoading(false); return; }
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
-    return () => listener.subscription.unsubscribe();
-  }, []);
+  import React, { useEffect, useMemo, useState } from "react";
 
   useEffect(() => { if (session) bootstrap(); }, [session]);
 
