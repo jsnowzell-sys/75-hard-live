@@ -117,6 +117,8 @@ useEffect(() => {
   }
 
   async function createGroup(e) {
+    console.log("SESSION CHECK:", await supabase.auth.getSession());
+console.log("USER CHECK:", await supabase.auth.getUser());
   e.preventDefault();
   setBusy(true);
   setMessage("");
