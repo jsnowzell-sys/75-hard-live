@@ -117,14 +117,58 @@ useEffect(() => {
   }
 
   async function createGroup(e) {
-    e.preventDefault(); setBusy(true); setMessage("");
-    const code = crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase();
-    const { data: g, error } = await supabase.from("groups").insert({ name: groupName.trim() || "THE DAILY GRIND", invite_code: code, owner_id: session.user.id }).select().single();
-    if (error) { setMessage(error.message); setBusy(false); return; }
-    const { error: me } = await supabase.from("group_members").insert({ group_id: g.id, user_id: session.user.id, role: "owner", start_date: today() });
+  e.preventDefault();
+  setBusy(true);
+  setMessage("");
+
+  try {
+    const { data: userData, error: userError } =
+      await supabase.auth.getUser();
+
+    if (userError || !userData.user) {
+      throw new Error("Please sign out and sign in again.");
+    }
+
+    const userId = userData.user.id;
+    const code = crypto.randomUUID()
+      .replaceAll("-", "")
+      .slice(0, 8)
+      .toUpperCase();
+
+    const { data: g, error } = await supabase
+      .from("groups")
+      .insert({
+        name: groupName.trim() || "THE DAILY GRIND",
+        invite_code: code,
+        owner_id: userId
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    const { error: memberError } = await supabase
+      .from("group_members")
+      .insert({
+        group_id: g.id,
+        user_id: userId,
+        role: "owner",
+        start_date: today()
+      });
+
+    if (memberError) {
+      setMessage("Group created, but membership failed: " + memberError.message);
+      return;
+    }
+
+    await bootstrap();
+
+  } catch (err) {
+    setMessage(err.message || "Could not create group.");
+  } finally {
     setBusy(false);
-    if (me) setMessage(me.message); else await bootstrap();
   }
+}
 
   async function joinGroup(e) {
     e.preventDefault(); setBusy(true); setMessage("");
