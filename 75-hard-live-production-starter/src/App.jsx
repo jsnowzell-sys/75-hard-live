@@ -32,7 +32,35 @@ function App() {
   const [foodPreviews, setFoodPreviews] = useState([]);
   const [memberStatus, setMemberStatus] = useState([]);
 
-  import React, { useEffect, useMemo, useState } from "react";
+useEffect(() => {
+  if (!supabase) {
+    setLoading(false);
+    return;
+  }
+
+  let mounted = true;
+
+  supabase.auth.getSession().then(({ data, error }) => {
+    if (!mounted) return;
+    setSession(data?.session ?? null);
+    if (error || !data?.session) setLoading(false);
+  });
+
+  const { data: listener } = supabase.auth.onAuthStateChange((_event, s) => {
+    if (!mounted) return;
+    setSession(s);
+    if (!s) setLoading(false);
+  });
+
+  return () => {
+    mounted = false;
+    listener.subscription.unsubscribe();
+  };
+}, []);
+
+useEffect(() => {
+  if (session) bootstrap();
+}, [session]);
 
   useEffect(() => { if (session) bootstrap(); }, [session]);
 
