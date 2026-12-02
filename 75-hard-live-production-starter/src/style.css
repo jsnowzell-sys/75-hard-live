@@ -16,3 +16,30 @@
 .crew-reaction.selected{border-color:#a8d27a;background:#293b20}
 .crew-activity-row{display:grid;grid-template-columns:1fr auto;gap:5px 12px;padding:10px 0;border-top:1px solid #343c30}
 .crew-activity-row time{grid-column:1/-1}
+
+/* Per-day Crew progress */
+.crew-progress-section{margin-top:26px}
+.crew-progress-section>.section-heading{margin:0 0 12px}
+.crew-progress-section>.section-heading .subcopy{font-size:10px}
+.crew-progress-notice{padding:10px 12px;border:1px solid #6d6034;border-radius:9px;background:#241f12;color:#f0d38c;font-size:11px;line-height:1.5}
+.crew-progress-card{padding:15px 0 18px;border-top:1px solid #343c30}
+.crew-progress-person{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:11px}
+.crew-progress-person strong{font-size:13px}
+.crew-progress-person span,.crew-water-label{color:#aab19f;font-size:10px;letter-spacing:.04em}
+.crew-day-grid{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px;margin:10px 0 14px}
+.crew-day{min-width:0;aspect-ratio:1;border:1px solid #3b4535;border-radius:5px;background:#11150f;color:#818a78;font-size:9px;padding:0;cursor:pointer}
+.crew-day.started,.crew-day.partial{background:#4a3d1d;border-color:#796831;color:#f4d688}
+.crew-day.complete{background:#294322;border-color:#62894a;color:#d8ffc0}
+.crew-day.selected{outline:2px solid #b6f36a;outline-offset:1px;color:#fff}
+.crew-standard-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}
+.crew-standard{display:flex;align-items:center;gap:7px;min-height:36px;padding:6px 8px;border:1px solid #394133;border-radius:8px;background:#151913;color:#858d80;box-sizing:border-box}
+.crew-standard span{font-size:16px;filter:grayscale(1);opacity:.5}
+.crew-standard small{font-size:9px;line-height:1.2}
+.crew-standard.done{border-color:#557b3f;background:#202d1b;color:#d8ffc0}
+.crew-standard.done span{filter:none;opacity:1}
+.crew-water-progress{margin-top:10px}
+.crew-water-label{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.crew-water-label strong{color:#e7f5da;font-size:10px}
+.crew-water-track{height:9px;background:#232a20;border-radius:999px;overflow:hidden}
+.crew-water-track i{display:block;height:100%;background:linear-gradient(90deg,#65b9dd,#b4edff);border-radius:inherit;transition:width .3s ease}
+@media(max-width:400px){.crew-day-grid{grid-template-columns:repeat(15,minmax(0,1fr));gap:3px}.crew-day{font-size:8px}.crew-standard-grid{gap:5px}.crew-standard{padding:5px 6px}.crew-standard small{font-size:8px}}
