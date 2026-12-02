@@ -21,6 +21,11 @@ function App() {
   const [groups, setGroups] = useState([]);
   const [activeGroup, setActiveGroup] = useState(null);
   const [members, setMembers] = useState([]);
+  const [crewMessages, setCrewMessages] = useState([]);
+const [crewReactions, setCrewReactions] = useState([]);
+const [crewActivity, setCrewActivity] = useState([]);
+const [messageDraft, setMessageDraft] = useState("");
+const [crewLoading, setCrewLoading] = useState(false);
   const [groupName, setGroupName] = useState("THE DAILY GRIND");
   const [inviteCode, setInviteCode] = useState("");
   const [tab, setTab] = useState("today");
