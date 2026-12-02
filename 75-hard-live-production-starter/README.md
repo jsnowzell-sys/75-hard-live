@@ -24,7 +24,8 @@ This is a deployable React + Vite + Supabase starter for the 75 Hard accountabil
 4. Open `supabase/schema.sql` from this project, copy all of it, paste into SQL Editor and run.
 
 5. For an existing project that already ran the earlier schema, run `supabase/crew_wall.sql` in SQL Editor to add the Crew Wall tables and access policies.
-6. Go to **Project Settings → API** (or API Keys). Copy the Project URL and the publishable key (or legacy anon key). Never use the `service_role` / secret key in the browser.
+6. For an existing project, run `supabase/crew_progress.sql` in SQL Editor to enable the per-standard icons and shared water progress. Run this after the base schema for both fresh and existing projects.
+7. Go to **Project Settings → API** (or API Keys). Copy the Project URL and the publishable key (or legacy anon key). Never use the `service_role` / secret key in the browser.
 
 ## 2. Configure locally
 Install Node.js 20 or newer.
