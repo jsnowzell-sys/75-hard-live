@@ -36,6 +36,9 @@ function App() {
   const [photoPreview, setPhotoPreview] = useState("");
   const [foodPreviews, setFoodPreviews] = useState([]);
   const [memberStatus, setMemberStatus] = useState([]);
+  const [crewProgressReady, setCrewProgressReady] = useState(false);
+  const [crewProgressError, setCrewProgressError] = useState("");
+  const [selectedCrewDays, setSelectedCrewDays] = useState({});
 
 useEffect(() => {
   if (!supabase) {
@@ -88,8 +91,18 @@ useEffect(() => {
     const { data, error } = await supabase.from("group_members").select("user_id, start_date, profiles(display_name)").eq("group_id", groupId);
     if (error) { setMessage(error.message); return; }
     setMembers((data || []).map(m => ({ id: m.user_id, name: m.profiles?.display_name || "Member", start_date: m.start_date })));
-    const { data: statuses } = await supabase.from("group_checkins").select("user_id, log_date, completed, tasks_done, day_number").eq("group_id", groupId);
+    const statusFields = "user_id, log_date, completed, tasks_done, day_number, shared_water_oz, shared_workout1_done, shared_workout2_done, shared_reading_done, shared_diet_done, shared_progress_photo_done";
+    const { data: statuses, error: statusError } = await supabase.from("group_checkins").select(statusFields).eq("group_id", groupId).order("day_number", { ascending: true });
+    if (statusError) {
+      const { data: legacyStatuses } = await supabase.from("group_checkins").select("user_id, log_date, completed, tasks_done, day_number").eq("group_id", groupId);
+      setMemberStatus(legacyStatuses || []);
+      setCrewProgressReady(false);
+      setCrewProgressError("Apply the Crew Progress database update to show each standard and water progress.");
+      return;
+    }
     setMemberStatus(statuses || []);
+    setCrewProgressReady(true);
+    setCrewProgressError("");
   }
 
   async function loadCrewWall(groupId) {
@@ -263,7 +276,15 @@ async function loadLog() {
         const offset = Math.floor((new Date(today() + "T12:00:00") - new Date(startDate + "T12:00:00")) / 86400000) + 1;
         const { error: checkinError } = await supabase.from("group_checkins").upsert({
           group_id: activeGroup.id, user_id: session.user.id, log_date: today(),
-          completed: dayComplete(data), tasks_done: tasksDone(data), day_number: Math.max(1, Math.min(75, offset))
+          completed: dayComplete(data), tasks_done: tasksDone(data), day_number: Math.max(1, Math.min(75, offset)),
+          ...(crewProgressReady ? {
+            shared_water_oz: Number(data.water_oz) || 0,
+            shared_workout1_done: Number(data.workout1_minutes) >= 45 && !!data.workout1_outdoor,
+            shared_workout2_done: Number(data.workout2_minutes) >= 45,
+            shared_reading_done: Number(data.reading_pages) >= 10,
+            shared_diet_done: !!data.diet_completed,
+            shared_progress_photo_done: !!data.progress_photo_path
+          } : {})
         }, { onConflict: "group_id,user_id,log_date" });
         if (checkinError) throw checkinError;
       }
@@ -335,9 +356,46 @@ async function loadLog() {
         <p className="subcopy">{activeGroup.name}</p>
         <div className="invite"><small>YOUR GROUP INVITE CODE</small><b>{activeGroup.invite_code}</b><button type="button" onClick={()=>navigator.clipboard?.writeText(activeGroup.invite_code)}>COPY CODE</button></div>
 
-        <div className="section-heading crew-section-heading"><h3>THE LEADERBOARD</h3><button type="button" className="secondary" onClick={()=>loadCrewWall(activeGroup.id)} disabled={crewLoading}>{crewLoading?"REFRESHING…":"REFRESH"}</button></div>
+        <div className="section-heading crew-section-heading"><h3>THE LEADERBOARD</h3><button type="button" className="secondary" onClick={()=>{loadCrewWall(activeGroup.id);loadMembers(activeGroup.id)}} disabled={crewLoading}>{crewLoading?"REFRESHING…":"REFRESH"}</button></div>
         {members.map(m=>{const rows=memberStatus.filter(s=>s.user_id===m.id);const n=rows.filter(s=>s.completed).length;return <div className="member-row" key={m.id}><div className="avatar">{m.name.slice(0,1).toUpperCase()}</div><div className="member-info"><b>{m.name}{m.id===session.user.id?" (YOU)":""}</b><div className="bar"><i style={{width:(Math.min(100,n/75*100))+"%"}}/></div></div><strong>{n}/75</strong></div>})}
-        <p className="hint">Group members can see challenge completion status only. Your food notes and photos stay private.</p>
+        <p className="hint">Group members can see challenge completion status, per-standard check-ins, and water progress. Food notes and photos stay private.</p>
+
+        <section className="crew-progress-section">
+          <div className="section-heading crew-section-heading"><h3>DAILY CREW PROGRESS</h3><span className="subcopy">Tap a day to compare progress</span></div>
+          {crewProgressError && <p className="crew-progress-notice">{crewProgressError}</p>}
+          {members.map(member=>{
+            const rows=memberStatus.filter(row=>row.user_id===member.id);
+            const latestDay=Math.max(1,...rows.map(row=>Number(row.day_number)||1));
+            const selectedDay=selectedCrewDays[member.id]??latestDay;
+            const checkin=rows.find(row=>Number(row.day_number)===selectedDay);
+            const water=Number(checkin?.shared_water_oz)||0;
+            const standards=[
+              {key:"water",icon:"💧",label:"Water",done:water>=128},
+              {key:"workout1",icon:"🏃",label:"Outdoor workout",done:!!checkin?.shared_workout1_done},
+              {key:"workout2",icon:"🏋️",label:"Second workout",done:!!checkin?.shared_workout2_done},
+              {key:"reading",icon:"📖",label:"Reading",done:!!checkin?.shared_reading_done},
+              {key:"diet",icon:"🥗",label:"Diet",done:!!checkin?.shared_diet_done},
+              {key:"photo",icon:"📸",label:"Progress photo",done:!!checkin?.shared_progress_photo_done}
+            ];
+            return <article className="crew-progress-card" key={member.id}>
+              <div className="crew-progress-person"><strong>{member.name}{member.id===session.user.id?" (YOU)":""}</strong><span>DAY {selectedDay} /75 · {checkin?new Date(checkin.log_date+"T12:00:00").toLocaleDateString():"NO CHECK-IN"}</span></div>
+              <div className="crew-day-grid" role="group" aria-label={member.name+" 75 day progress"}>
+                {Array.from({length:75},(_,index)=>index+1).map(day=>{
+                  const entry=rows.find(row=>Number(row.day_number)===day);
+                  const done=entry&&Number(entry.tasks_done)>=6;
+                  const partial=entry&&Number(entry.tasks_done)>0&&!done;
+                  const state=done?"complete":partial?"partial":entry?"started":"empty";
+                  const detail=entry?(entry.tasks_done+" of 6 standards, "+(entry.shared_water_oz||0)+" ounces water"):"no check-in";
+                  return <button type="button" key={day} className={"crew-day "+state+(selectedDay===day?" selected":"")} aria-label={"Day "+day+": "+detail} title={"Day "+day+(entry?" · "+entry.tasks_done+"/6":" · no check-in")} onClick={()=>setSelectedCrewDays(current=>({...current,[member.id]:day}))}>{day}</button>;
+                })}
+              </div>
+              <div className="crew-standard-grid">
+                {standards.map(item=><div key={item.key} className={"crew-standard "+(item.done?"done":"")} title={item.label} aria-label={item.label+(item.done?" complete":" incomplete")}><span>{item.icon}</span><small>{item.label}</small></div>)}
+              </div>
+              <div className="crew-water-progress"><div className="crew-water-label"><span>💧 WATER</span><strong>{water} / 128 OZ</strong></div><div className="crew-water-track" role="progressbar" aria-label={member.name+" water progress"} aria-valuemin="0" aria-valuemax="128" aria-valuenow={Math.min(128,water)}><i style={{width:Math.min(100,water/128*100)+"%"}}/></div></div>
+            </article>;
+          })}
+        </section>
 
         <h3>THE CREW WALL</h3>
         <form className="crew-compose" onSubmit={sendCrewMessage}>
