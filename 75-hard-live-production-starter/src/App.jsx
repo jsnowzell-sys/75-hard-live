@@ -116,76 +116,53 @@ useEffect(() => {
     else setMessage("");
   }
 
+  
   async function createGroup(e) {
-  e.preventDefault();
-  setBusy(true);
-  setMessage("");
+    e.preventDefault();
+    setBusy(true);
+    setMessage("");
 
-  try {
+    try {
+      const { error } = await supabase.rpc(
+        "create_group_with_owner",
+        {
+          group_name: groupName.trim() || "THE DAILY GRIND"
+        }
+      );
+
+      if (error) throw error;
+
+      await bootstrap();
+
+    } catch (err) {
+      setMessage(err.message || "Could not create group.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function joinGroup(e) {
+    e.preventDefault();
+    setBusy(true);
+    setMessage("");
+
     const { error } = await supabase.rpc(
-      "create_group_with_owner",
+      "join_group_by_code",
       {
-        group_name: groupName.trim() || "THE DAILY GRIND"
+        invite_code_input: inviteCode.trim().toUpperCase()
       }
     );
 
-    if (error) throw error;
-
-    await bootstrap();
-
-  } catch (err) {
-    setMessage(err.message || "Could not create group.");
-  } finally {
     setBusy(false);
-  }
-}
-    const userId = userData.user.id;
-    const code = crypto.randomUUID()
-      .replaceAll("-", "")
-      .slice(0, 8)
-      .toUpperCase();
 
-    const { data: g, error } = await supabase
-      .from("groups")
-      .insert({
-        name: groupName.trim() || "THE DAILY GRIND",
-        invite_code: code,
-        owner_id: userId
-      })
-      .select()
-      .single();
-
-    if (error) throw error;
-
-    const { error: memberError } = await supabase
-      .from("group_members")
-      .insert({
-        group_id: g.id,
-        user_id: userId,
-        role: "owner",
-        start_date: today()
-      });
-
-    if (memberError) {
-      setMessage("Group created, but membership failed: " + memberError.message);
-      return;
+    if (error) {
+      setMessage(error.message);
+    } else {
+      setInviteCode("");
+      await bootstrap();
     }
-
-    await bootstrap();
-
-  } catch (err) {
-    setMessage(err.message || "Could not create group.");
-  } finally {
-    setBusy(false);
   }
-}
 
-  async function joinGroup(e) {
-    e.preventDefault(); setBusy(true); setMessage("");
-    const { error } = await supabase.rpc("join_group_by_code", { invite_code_input: inviteCode.trim().toUpperCase() });
-    setBusy(false);
-    if (error) setMessage(error.message); else { setInviteCode(""); await bootstrap(); }
-  }
 
   async function updateLog(patch) { setLog(v => ({ ...v, ...patch })); }
 
