@@ -22,10 +22,10 @@ function App() {
   const [activeGroup, setActiveGroup] = useState(null);
   const [members, setMembers] = useState([]);
   const [crewMessages, setCrewMessages] = useState([]);
-const [crewReactions, setCrewReactions] = useState([]);
-const [crewActivity, setCrewActivity] = useState([]);
-const [messageDraft, setMessageDraft] = useState("");
-const [crewLoading, setCrewLoading] = useState(false);
+  const [crewReactions, setCrewReactions] = useState([]);
+  const [crewActivity, setCrewActivity] = useState([]);
+  const [messageDraft, setMessageDraft] = useState("");
+  const [crewLoading, setCrewLoading] = useState(false);
   const [groupName, setGroupName] = useState("THE DAILY GRIND");
   const [inviteCode, setInviteCode] = useState("");
   const [tab, setTab] = useState("today");
@@ -63,10 +63,6 @@ useEffect(() => {
   };
 }, []);
 
-useEffect(() => {
-  if (session) bootstrap();
-}, [session]);
-
   useEffect(() => { if (session) bootstrap(); }, [session]);
 
   async function bootstrap() {
@@ -82,7 +78,7 @@ useEffect(() => {
       const selected = gs[0];
       setActiveGroup(selected); setGroupName(selected.name); setStartDate(selected.start_date || today());
       await loadMembers(selected.id);
-            await loadCrewWall(selected.id);
+      await loadCrewWall(selected.id);
     } else { setActiveGroup(null); setMembers([]); }
     await loadLog();
     setLoading(false);
@@ -96,27 +92,14 @@ useEffect(() => {
     setMemberStatus(statuses || []);
   }
 
-    async function loadCrewWall(groupId) {
+  async function loadCrewWall(groupId) {
     setCrewLoading(true);
 
     try {
       const [messagesResult, reactionsResult, activityResult] = await Promise.all([
-        supabase
-          .from("group_messages")
-          .select("*")
-          .eq("group_id", groupId)
-          .order("created_at", { ascending: false })
-          .limit(30),
-        supabase
-          .from("group_reactions")
-          .select("*")
-          .eq("group_id", groupId),
-        supabase
-          .from("group_checkins")
-          .select("user_id, log_date, completed, tasks_done, day_number")
-          .eq("group_id", groupId)
-          .order("log_date", { ascending: false })
-          .limit(30)
+        supabase.from("group_messages").select("*").eq("group_id", groupId).order("created_at", { ascending: false }).limit(30),
+        supabase.from("group_reactions").select("*").eq("group_id", groupId),
+        supabase.from("group_checkins").select("id, user_id, log_date, completed, tasks_done, day_number").eq("group_id", groupId).order("log_date", { ascending: false }).limit(30)
       ]);
 
       if (messagesResult.error) throw messagesResult.error;
@@ -133,7 +116,56 @@ useEffect(() => {
     }
   }
 
+  async function sendCrewMessage(e) {
+    e.preventDefault();
+    const body = messageDraft.trim();
+    if (!body || !activeGroup || busy) return;
 
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = await supabase.from("group_messages").insert({
+        group_id: activeGroup.id,
+        user_id: session.user.id,
+        body
+      });
+      if (error) throw error;
+      setMessageDraft("");
+      await loadCrewWall(activeGroup.id);
+    } catch (err) {
+      setMessage(err.message || "Could not post your message.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleCrewReaction(messageId, emoji) {
+    if (!activeGroup) return;
+    const existing = crewReactions.find(reaction =>
+      reaction.message_id === messageId &&
+      reaction.user_id === session.user.id &&
+      reaction.emoji === emoji
+    );
+
+    try {
+      if (existing) {
+        const { error } = await supabase.from("group_reactions").delete()
+          .eq("id", existing.id).eq("user_id", session.user.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("group_reactions").insert({
+          group_id: activeGroup.id,
+          message_id: messageId,
+          user_id: session.user.id,
+          emoji
+        });
+        if (error) throw error;
+      }
+      await loadCrewWall(activeGroup.id);
+    } catch (err) {
+      setMessage(err.message || "Could not update the reaction.");
+    }
+  }
 async function loadLog() {
     const { data } = await supabase.from("daily_logs").select("*").eq("log_date", today()).maybeSingle();
     setLog(data ? { ...blankLog(), ...data } : blankLog());
@@ -287,7 +319,7 @@ async function loadLog() {
         <div className="stats"><div><small>DAYS COMPLETED</small><b>{completedDays}</b></div><div><small>DAYS LEFT</small><b>{75-completedDays}</b></div><div><small>TODAY</small><b>{challengeDay}<span>/75</span></b></div></div>
       </section>
       <section className="panel calendar-panel"><div className="section-heading"><div><h2>THE 75 DAY RUN</h2><p>YOUR JOURNEY AT A GLANCE</p></div><span className="tag">DAY {challengeDay}</span></div><div className="calendar">{Array.from({length:75},(_,i)=>{const d=new Date(startDate+"T12:00:00");d.setDate(d.getDate()+i);const key=d.toLocaleDateString("en-CA");const row=history.find(x=>x.log_date===key);const complete=row&&dayComplete(row);return <div key={i} className={`day-dot ${complete?"done":i+1===challengeDay?"current":""}`} title={`Day ${i+1}`}>{complete?<Check size={13}/>:i+1}</div>})}</div><div className="legend"><span><i className="green-dot"/> COMPLETE</span><span><i className="white-dot"/> TODAY</span><span><i className="grey-dot"/> UPCOMING</span></div></section>
-      <nav className="tabs"><button className={tab==="today"?"selected":""} onClick={()=>setTab("today")}>TODAY</button><button className={tab==="crew"?"selected":""} onClick={()=>setTab("crew")}>THE CREW</button><button className={tab==="history"?"selected":""} onClick={()=>setTab("history")}>HISTORY</button></nav>
+      <nav className="tabs"><button className={tab==="today"?"selected":""} onClick={()=>setTab("today")}>TODAY</button><button className={tab==="crew"?"selected":""} onClick={()=>{setTab("crew");if(activeGroup)loadCrewWall(activeGroup.id)}}>THE CREW</button><button className={tab==="history"?"selected":""} onClick={()=>setTab("history")}>HISTORY</button></nav>
       {tab==="today" && <form onSubmit={saveDay} className="daily-form">
         <div className="daily-title"><div><h2>WIN THE DAY.</h2><p>{new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</p></div><div className="score">{tasksDone(log)}/6 <small>STANDARDS</small></div></div>
         <section className="panel"><div className="section-heading"><div className="task-title"><Droplets/> <h3>01. HYDRATION</h3></div><span className="tag">128 OZ</span></div><div className="water-total"><b>{log.water_oz}</b><span> / 128 OZ</span></div><div className="bar"><i style={{width:`${Math.min(100,log.water_oz/128*100)}%`}}/></div><div className="quick-add">{[8,16,24,32].map(v=><button type="button" key={v} onClick={()=>updateLog({water_oz:Number(log.water_oz)+v})}>+{v}</button>)}</div><input type="number" min="0" value={log.water_oz} onChange={e=>updateLog({water_oz:Number(e.target.value)})} aria-label="Water ounces"/></section>
@@ -297,7 +329,40 @@ async function loadLog() {
         <section className="panel"><div className="task-title"><Camera/><h3>05. PERSONAL PHOTOS</h3></div><p className="subcopy">PRIVATE TO YOU — NEVER SHARED WITH THE GROUP</p><label className="upload-button"> <Camera size={17}/> UPLOAD PROGRESS PHOTO<input type="file" accept="image/*" capture="environment" onChange={e=>handlePhoto(e.target.files?.[0],"progress")}/></label>{photoPreview&&<img className="preview" src={photoPreview} alt="Your private progress photo"/>}<label className="upload-button">UPLOAD FOOD PHOTOS<input type="file" accept="image/*" multiple onChange={async e=>{for(const f of Array.from(e.target.files||[]))await handlePhoto(f,"food")}}/></label><div className="photo-grid">{foodPreviews.map((url,i)=><img key={i} src={url} alt="Private food journal photo"/>)}</div></section>
         <div className="save-row"><button className="primary" disabled={busy}>{busy?"SAVING…":"SAVE TODAY'S PROGRESS"} <ChevronRight size={17}/></button>{message&&<p className="notice">{message}</p>}</div>
       </form>}
-      {tab==="crew" && <section className="panel crew-panel"><p className="eyebrow">ACCOUNTABILITY / TOGETHER</p><h2>STRONGER <em>TOGETHER.</em></h2><p className="subcopy">{activeGroup.name}</p><div className="invite"><small>YOUR GROUP INVITE CODE</small><b>{activeGroup.invite_code}</b><button onClick={()=>navigator.clipboard?.writeText(activeGroup.invite_code)}>COPY CODE</button></div><h3>THE LEADERBOARD</h3>{members.map(m=>{const rows=memberStatus.filter(s=>s.user_id===m.id);const n=rows.filter(s=>s.completed).length;return <div className="member-row" key={m.id}><div className="avatar">{m.name.slice(0,1).toUpperCase()}</div><div className="member-info"><b>{m.name}{m.id===session.user.id?" (YOU)":""}</b><div className="bar"><i style={{width:`${Math.min(100,n/75*100)}%`}}/></div></div><strong>{n}/75</strong></div>})}<p className="hint">Group members can see challenge completion status only. Your food notes and photos stay private.</p></section>}
+      {tab==="crew" && <section className="panel crew-panel">
+        <p className="eyebrow">ACCOUNTABILITY / TOGETHER</p>
+        <h2>STRONGER <em>TOGETHER.</em></h2>
+        <p className="subcopy">{activeGroup.name}</p>
+        <div className="invite"><small>YOUR GROUP INVITE CODE</small><b>{activeGroup.invite_code}</b><button type="button" onClick={()=>navigator.clipboard?.writeText(activeGroup.invite_code)}>COPY CODE</button></div>
+
+        <div className="section-heading crew-section-heading"><h3>THE LEADERBOARD</h3><button type="button" className="secondary" onClick={()=>loadCrewWall(activeGroup.id)} disabled={crewLoading}>{crewLoading?"REFRESHING…":"REFRESH"}</button></div>
+        {members.map(m=>{const rows=memberStatus.filter(s=>s.user_id===m.id);const n=rows.filter(s=>s.completed).length;return <div className="member-row" key={m.id}><div className="avatar">{m.name.slice(0,1).toUpperCase()}</div><div className="member-info"><b>{m.name}{m.id===session.user.id?" (YOU)":""}</b><div className="bar"><i style={{width:(Math.min(100,n/75*100))+"%"}}/></div></div><strong>{n}/75</strong></div>})}
+        <p className="hint">Group members can see challenge completion status only. Your food notes and photos stay private.</p>
+
+        <h3>THE CREW WALL</h3>
+        <form className="crew-compose" onSubmit={sendCrewMessage}>
+          <label htmlFor="crew-message">Message your crew</label>
+          <textarea id="crew-message" value={messageDraft} onChange={e=>setMessageDraft(e.target.value)} maxLength={500} rows={3} placeholder="Share an update or encouragement…" required/>
+          <div className="crew-compose-footer"><small>{messageDraft.length}/500</small><button className="primary" disabled={busy||!messageDraft.trim()}>{busy?"POSTING…":"POST MESSAGE"}</button></div>
+        </form>
+        {crewLoading && <p className="subcopy">Loading crew updates…</p>}
+        {!crewLoading && crewMessages.length===0 && <p className="subcopy">No messages yet. Start the conversation.</p>}
+        <div className="crew-messages">
+          {crewMessages.map(post=>{const author=members.find(m=>m.id===post.user_id)?.name||"Crew member";return <article className="crew-post" key={post.id}>
+            <div className="crew-message-meta"><strong>{author}</strong><time>{new Date(post.created_at).toLocaleString()}</time></div>
+            <p className="crew-message-body">{post.body}</p>
+            <div className="crew-reactions">
+              {["💪","🔥","👏"].map(emoji=>{const matching=crewReactions.filter(r=>r.message_id===post.id&&r.emoji===emoji);const reacted=matching.some(r=>r.user_id===session.user.id);return <button type="button" key={emoji} className={reacted?"crew-reaction selected":"crew-reaction"} aria-pressed={reacted} onClick={()=>toggleCrewReaction(post.id,emoji)}>{emoji} {matching.length}</button>})}
+            </div>
+          </article>})}
+        </div>
+
+        <h3>RECENT CHECK-INS</h3>
+        {crewActivity.length===0 && <p className="subcopy">No group check-ins yet.</p>}
+        <div className="crew-activity">
+          {crewActivity.slice(0,12).map(checkin=>{const person=members.find(m=>m.id===checkin.user_id)?.name||"Crew member";return <div className="crew-activity-row" key={checkin.id||checkin.user_id+"-"+checkin.log_date}><span><strong>{person}</strong> · Day {checkin.day_number}</span><span>{checkin.completed?"Completed all 6 standards":checkin.tasks_done+"/6 standards"}</span><time>{new Date(checkin.log_date+"T12:00:00").toLocaleDateString()}</time></div>})}
+        </div>
+      </section>}
       {tab==="history" && <section className="panel"><h2>YOUR ARCHIVE.</h2>{history.length?history.map(row=><div className="history-row" key={row.id}><span>{row.log_date}</span><b className={dayComplete(row)?"green-text":""}>{dayComplete(row)?"COMPLETE":`${tasksDone(row)}/6`}</b></div>):<p className="subcopy">Your saved days will appear here.</p>}<label className="full-label">Challenge start date<input type="date" value={startDate} onChange={async e=>{setStartDate(e.target.value);if(activeGroup)await supabase.from("group_members").update({start_date:e.target.value}).eq("group_id",activeGroup.id).eq("user_id",session.user.id)}}/></label></section>}
       <p className="privacy-note"><ShieldCheck size={14}/> Private uploads. Shared accountability.</p>
     </>}
