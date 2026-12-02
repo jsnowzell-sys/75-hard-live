@@ -117,20 +117,28 @@ useEffect(() => {
   }
 
   async function createGroup(e) {
-    console.log("SESSION CHECK:", await supabase.auth.getSession());
-console.log("USER CHECK:", await supabase.auth.getUser());
   e.preventDefault();
   setBusy(true);
   setMessage("");
 
   try {
-    const { data: userData, error: userError } =
-      await supabase.auth.getUser();
+    const { error } = await supabase.rpc(
+      "create_group_with_owner",
+      {
+        group_name: groupName.trim() || "THE DAILY GRIND"
+      }
+    );
 
-    if (userError || !userData.user) {
-      throw new Error("Please sign out and sign in again.");
-    }
+    if (error) throw error;
 
+    await bootstrap();
+
+  } catch (err) {
+    setMessage(err.message || "Could not create group.");
+  } finally {
+    setBusy(false);
+  }
+}
     const userId = userData.user.id;
     const code = crypto.randomUUID()
       .replaceAll("-", "")
