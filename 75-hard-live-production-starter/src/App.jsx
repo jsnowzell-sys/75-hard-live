@@ -82,6 +82,7 @@ useEffect(() => {
       const selected = gs[0];
       setActiveGroup(selected); setGroupName(selected.name); setStartDate(selected.start_date || today());
       await loadMembers(selected.id);
+            await loadCrewWall(selected.id);
     } else { setActiveGroup(null); setMembers([]); }
     await loadLog();
     setLoading(false);
@@ -95,7 +96,45 @@ useEffect(() => {
     setMemberStatus(statuses || []);
   }
 
-  async function loadLog() {
+    async function loadCrewWall(groupId) {
+    setCrewLoading(true);
+
+    try {
+      const [messagesResult, reactionsResult, activityResult] = await Promise.all([
+        supabase
+          .from("group_messages")
+          .select("*")
+          .eq("group_id", groupId)
+          .order("created_at", { ascending: false })
+          .limit(30),
+        supabase
+          .from("group_reactions")
+          .select("*")
+          .eq("group_id", groupId),
+        supabase
+          .from("group_checkins")
+          .select("user_id, log_date, completed, tasks_done, day_number")
+          .eq("group_id", groupId)
+          .order("log_date", { ascending: false })
+          .limit(30)
+      ]);
+
+      if (messagesResult.error) throw messagesResult.error;
+      if (reactionsResult.error) throw reactionsResult.error;
+      if (activityResult.error) throw activityResult.error;
+
+      setCrewMessages(messagesResult.data || []);
+      setCrewReactions(reactionsResult.data || []);
+      setCrewActivity(activityResult.data || []);
+    } catch (err) {
+      setMessage(err.message || "Could not load the Crew Wall.");
+    } finally {
+      setCrewLoading(false);
+    }
+  }
+
+
+async function loadLog() {
     const { data } = await supabase.from("daily_logs").select("*").eq("log_date", today()).maybeSingle();
     setLog(data ? { ...blankLog(), ...data } : blankLog());
     const { data: rows } = await supabase.from("daily_logs").select("*").order("log_date", { ascending: false }).limit(75);
