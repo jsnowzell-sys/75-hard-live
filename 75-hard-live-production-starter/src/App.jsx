@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
-import { Activity, BookOpen, Camera, Check, ChevronRight, Droplets, Dumbbell, Flame, LogOut, Plus, ShieldCheck, Users } from "lucide-react";
+import { Activity, BookOpen, Camera, Check, ChevronRight, Droplets, Dumbbell, Flame, LogOut, Plus, RotateCcw, ShieldCheck, Users } from "lucide-react";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -186,6 +186,60 @@ async function loadLog() {
     setHistory(rows || []);
     if (data?.progress_photo_path) loadPrivatePhoto(data.progress_photo_path, setPhotoPreview);
     if (data?.food_photo_paths?.length) setFoodPreviews(data.food_photo_paths);
+  }
+
+  async function listPrivatePhotoPaths(folder) {
+    const paths = [];
+    let offset = 0;
+    while (true) {
+      const { data, error } = await supabase.storage.from("private-photos").list(folder, { limit: 100, offset });
+      if (error) throw error;
+      const items = data || [];
+      for (const item of items) {
+        const path = folder + "/" + item.name;
+        if (item.id == null) paths.push(...await listPrivatePhotoPaths(path));
+        else paths.push(path);
+      }
+      if (items.length < 100) return paths;
+      offset += items.length;
+    }
+  }
+
+  async function resetChallenge() {
+    if (busy) return;
+    const confirmed = window.confirm("Erase all your saved challenge progress? This permanently deletes your daily logs, private photos, and crew check-ins across every group, then restarts your challenge today. Your account, group memberships, and crew messages will stay. This cannot be undone.");
+    if (!confirmed) return;
+
+    setBusy(true);
+    setMessage("");
+    let progressWasReset = false;
+    try {
+      const { error } = await supabase.rpc("reset_own_challenge_progress", { p_start_date: today() });
+      if (error) throw error;
+      progressWasReset = true;
+
+      setStartDate(today());
+      setHistory([]);
+      setLog(blankLog());
+      setPhotoPreview("");
+      setFoodPreviews([]);
+      setMemberStatus(rows => rows.filter(row => row.user_id !== session.user.id));
+      setCrewActivity(rows => rows.filter(row => row.user_id !== session.user.id));
+      setSelectedCrewDays({});
+
+      const paths = await listPrivatePhotoPaths(session.user.id);
+      for (let i = 0; i < paths.length; i += 100) {
+        const { error: photoError } = await supabase.storage.from("private-photos").remove(paths.slice(i, i + 100));
+        if (photoError) throw photoError;
+      }
+      setMessage("Challenge restarted. Your daily logs, photos, and crew check-ins were erased.");
+    } catch (err) {
+      setMessage(progressWasReset
+        ? "Your progress was erased, but some private photos could not be deleted: " + (err.message || "unknown storage error") + ". Use reset again to retry photo cleanup."
+        : err.message || "Could not reset your challenge progress.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function loadPrivatePhoto(path, setter) {
@@ -421,7 +475,7 @@ async function loadLog() {
           {crewActivity.slice(0,12).map(checkin=>{const person=members.find(m=>m.id===checkin.user_id)?.name||"Crew member";return <div className="crew-activity-row" key={checkin.id||checkin.user_id+"-"+checkin.log_date}><span><strong>{person}</strong> · Day {checkin.day_number}</span><span>{checkin.completed?"Completed all 6 standards":checkin.tasks_done+"/6 standards"}</span><time>{new Date(checkin.log_date+"T12:00:00").toLocaleDateString()}</time></div>})}
         </div>
       </section>}
-      {tab==="history" && <section className="panel"><h2>YOUR ARCHIVE.</h2>{history.length?history.map(row=><div className="history-row" key={row.id}><span>{row.log_date}</span><b className={dayComplete(row)?"green-text":""}>{dayComplete(row)?"COMPLETE":`${tasksDone(row)}/6`}</b></div>):<p className="subcopy">Your saved days will appear here.</p>}<label className="full-label">Challenge start date<input type="date" value={startDate} onChange={async e=>{setStartDate(e.target.value);if(activeGroup)await supabase.from("group_members").update({start_date:e.target.value}).eq("group_id",activeGroup.id).eq("user_id",session.user.id)}}/></label></section>}
+      {tab==="history" && <section className="panel"><h2>YOUR ARCHIVE.</h2>{history.length?history.map(row=><div className="history-row" key={row.id}><span>{row.log_date}</span><b className={dayComplete(row)?"green-text":""}>{dayComplete(row)?"COMPLETE":`${tasksDone(row)}/6`}</b></div>):<p className="subcopy">Your saved days will appear here.</p>}<label className="full-label">Challenge start date<input type="date" value={startDate} onChange={async e=>{setStartDate(e.target.value);if(activeGroup)await supabase.from("group_members").update({start_date:e.target.value}).eq("group_id",activeGroup.id).eq("user_id",session.user.id)}}/></label><div className="reset-progress"><h3>START OVER</h3><p>Erase your saved logs, private photos, and crew check-ins, then restart from today. Your account and group memberships will remain.</p><button type="button" className="danger-button" onClick={resetChallenge} disabled={busy}><RotateCcw size={15}/>{busy?"RESETTING…":"ERASE PROGRESS & RESTART"}</button></div></section>}
       <p className="privacy-note"><ShieldCheck size={14}/> Private uploads. Shared accountability.</p>
     </>}
     {message && activeGroup && <div className="toast" role="status">{message}</div>}

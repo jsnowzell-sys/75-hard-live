@@ -43,3 +43,10 @@
 .crew-water-track{height:9px;background:#232a20;border-radius:999px;overflow:hidden}
 .crew-water-track i{display:block;height:100%;background:linear-gradient(90deg,#65b9dd,#b4edff);border-radius:inherit;transition:width .3s ease}
 @media(max-width:400px){.crew-day-grid{grid-template-columns:repeat(15,minmax(0,1fr));gap:3px}.crew-day{font-size:8px}.crew-standard-grid{gap:5px}.crew-standard{padding:5px 6px}.crew-standard small{font-size:8px}}
+
+.reset-progress{margin-top:24px;padding-top:18px;border-top:1px solid #454036}
+.reset-progress h3{margin:0;font-size:12px;letter-spacing:.08em;color:#f0b4a6}
+.reset-progress p{font-size:10px;line-height:1.6;color:#a9aa9f;margin:7px 0 12px}
+.danger-button{display:flex;justify-content:center;align-items:center;gap:8px;width:100%;padding:12px;border:1px solid #8d4b42;border-radius:10px;background:#3a211e;color:#ffc1b5;font-size:10px;font-weight:900;letter-spacing:.06em}
+.danger-button:hover:not(:disabled){background:#512b26}
+.danger-button:disabled{opacity:.55;cursor:wait}
