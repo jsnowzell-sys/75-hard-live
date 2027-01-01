@@ -1,13 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createClient } from "@supabase/supabase-js";
-import { Activity, BookOpen, Camera, Check, ChevronRight, Droplets, Dumbbell, Flame, LogOut, Plus, RotateCcw, ShieldCheck, Users } from "lucide-react";
+import { createClient } from "@supabase/supabase-js";import { Activity, BookOpen, Check, ChevronRight, Droplets, Dumbbell, Flame, LogOut, Plus, RotateCcw, ShieldCheck, Users } from "lucide-react";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const today = () => new Date().toLocaleDateString("en-CA");
-const blankLog = () => ({ water_oz: 0, workout1_minutes: 0, workout1_type: "Outdoor walk", workout1_outdoor: true, workout2_minutes: 0, workout2_type: "Strength training", reading_pages: 0, reading_book: "", diet_completed: false, food_notes: "", progress_photo_path: null, food_photo_paths: [] });
-const tasksDone = l => [Number(l.water_oz) >= 128, Number(l.workout1_minutes) >= 45 && l.workout1_outdoor, Number(l.workout2_minutes) >= 45, Number(l.reading_pages) >= 10, !!l.diet_completed, !!l.progress_photo_path].filter(Boolean).length;
+const today = () => new Date().toLocaleDateString("en-CA");const blankLog = () => ({ water_oz: 0, workout1_minutes: 0, workout1_type: "Outdoor walk", workout1_outdoor: true, workout2_minutes: 0, workout2_type: "Strength training", reading_pages: 0, reading_book: "", diet_completed: false, food_notes: "", progress_photo_done: false, progress_photo_path: null, food_photo_paths: [] });const tasksDone = l => [Number(l.water_oz) >= 128, Number(l.workout1_minutes) >= 45 && l.workout1_outdoor, Number(l.workout2_minutes) >= 45, Number(l.reading_pages) >= 10, !!l.diet_completed, !!l.progress_photo_done || !!l.progress_photo_path].filter(Boolean).length;
 const dayComplete = l => tasksDone(l) === 6;
 
 function App() {
@@ -33,6 +30,8 @@ function App() {
   const [log, setLog] = useState(blankLog());
   const [saveState, setSaveState] = useState("saved");
   const [saveError, setSaveError] = useState("");
+  const [celebrating, setCelebrating] = useState(false);
+  const celebrationTimerRef = useRef(null);
   const logRef = useRef(log);
   const saveTimerRef = useRef(null);
   const saveQueueRef = useRef(Promise.resolve());
@@ -330,9 +329,15 @@ async function loadLog() {
   }
 
   function updateLog(patch) {
+    const wasComplete = tasksDone(logRef.current) === 6;
     const next = { ...logRef.current, ...patch };
     logRef.current = next;
     setLog(next);
+    if (!wasComplete && tasksDone(next) === 6) {
+      setCelebrating(true);
+      clearTimeout(celebrationTimerRef.current);
+      celebrationTimerRef.current = setTimeout(() => setCelebrating(false), 3200);
+    }
     const version = ++saveVersionRef.current;
     setSaveState("saving");
     setSaveError("");
@@ -375,7 +380,7 @@ async function loadLog() {
             shared_workout2_done: Number(data.workout2_minutes) >= 45,
             shared_reading_done: Number(data.reading_pages) >= 10,
             shared_diet_done: !!data.diet_completed,
-            shared_progress_photo_done: !!data.progress_photo_path
+            shared_progress_photo_done: !!data.progress_photo_done || !!data.progress_photo_path
           } : {})
         }, { onConflict: "group_id,user_id,log_date" });
         if (checkinError) throw checkinError;
@@ -420,6 +425,7 @@ async function loadLog() {
   if (!session) return <main className="auth-wrap"><div className="brand"><span>75</span>.HARD</div><p className="eyebrow">DISCIPLINE / DAILY</p><h1>SHOW UP.<br/><em>EVERY DAY.</em></h1><div className="auth-card"><h2>{authMode === "signup" ? "CREATE YOUR ACCOUNT" : "WELCOME BACK"}</h2><form onSubmit={signIn}>{authMode === "signup" && <input placeholder="Your name" value={displayName} onChange={e=>setDisplayName(e.target.value)} required/>}<input type="email" placeholder="Email address" value={email} onChange={e=>setEmail(e.target.value)} required/><input type="password" placeholder="Password (at least 8 characters)" minLength="8" value={password} onChange={e=>setPassword(e.target.value)} required/><button className="primary" disabled={busy}>{busy ? "PLEASE WAIT…" : authMode === "signup" ? "CREATE ACCOUNT" : "SIGN IN"} <ChevronRight size={16}/></button></form><button className="text-button" onClick={()=>setAuthMode(authMode==="signup"?"login":"signup")}>{authMode==="signup"?"Already have an account? Sign in":"New here? Create an account"}</button>{message && <p className="notice">{message}</p>}</div><p className="fineprint"><ShieldCheck size={14}/> Your photos are private to your account.</p></main>;
 
   return <main className="app-shell">
+    {celebrating && <div className="celebration" role="status" aria-live="polite"><div className="celebration-card"><span aria-hidden="true">🎉</span><strong>DAY COMPLETE!</strong><span>All six standards done.</span></div><div className="confetti" aria-hidden="true">{Array.from({length:28},(_,i)=><i key={i} style={{"--piece":i}}/>)}</div></div>}
     <header className="topbar"><div><div className="eyebrow">DISCIPLINE / DAILY</div><div className="brand">75<span>.HARD</span></div></div><button className="icon-button" onClick={signOut} title="Sign out"><LogOut size={18}/></button></header>
     {!activeGroup ? <section className="onboard">
       <div className="hero-card"><p className="eyebrow">YOUR NEXT 75 DAYS</p><h1>NO ZERO<br/><em>DAYS.</em></h1><p>Build your challenge and bring your crew along.</p></div>
@@ -439,7 +445,7 @@ async function loadLog() {
         <section className="panel"><div className="task-title"><Dumbbell/><h3>02. MOVEMENT</h3></div><p className="subcopy">TWO 45-MINUTE WORKOUTS · ONE OUTDOORS</p><div className="field-row"><label>Workout one — outdoors<select value={log.workout1_type} onChange={e=>updateLog({workout1_type:e.target.value})}><option>Outdoor walk</option><option>Run</option><option>Cycle</option><option>Hike</option><option>Other outdoor</option></select></label><label>Minutes<input type="number" min="0" value={log.workout1_minutes} onChange={e=>updateLog({workout1_minutes:Number(e.target.value)})}/></label></div><div className="field-row"><label>Workout two<select value={log.workout2_type} onChange={e=>updateLog({workout2_type:e.target.value})}><option>Strength training</option><option>Running</option><option>Walking</option><option>HIIT</option><option>Yoga</option><option>Other</option></select></label><label>Minutes<input type="number" min="0" value={log.workout2_minutes} onChange={e=>updateLog({workout2_minutes:Number(e.target.value)})}/></label></div><p className="hint">The sessions should be at least 3 hours apart.</p></section>
         <section className="panel"><div className="task-title"><BookOpen/><h3>03. KNOWLEDGE</h3></div><p className="subcopy">10 PAGES OF NON-FICTION READING</p><input placeholder="Book title" value={log.reading_book} onChange={e=>updateLog({reading_book:e.target.value})}/><label className="full-label">Pages read<input type="number" min="0" value={log.reading_pages} onChange={e=>updateLog({reading_pages:Number(e.target.value)})}/></label></section>
         <section className="panel"><div className="task-title"><Flame/><h3>04. NUTRITION</h3></div><p className="subcopy">FOLLOW YOUR CHOSEN DIET · NO CHEAT MEALS OR ALCOHOL</p><label className="check-row"><input type="checkbox" checked={log.diet_completed} onChange={e=>updateLog({diet_completed:e.target.checked})}/> I followed my diet today</label><textarea placeholder="Optional private food notes" value={log.food_notes} onChange={e=>updateLog({food_notes:e.target.value})}/></section>
-        <section className="panel"><div className="task-title"><Camera/><h3>05. PERSONAL PHOTOS</h3></div><p className="subcopy">PRIVATE TO YOU — NEVER SHARED WITH THE GROUP</p><label className="upload-button"> <Camera size={17}/> UPLOAD PROGRESS PHOTO<input type="file" accept="image/*" capture="environment" onChange={e=>handlePhoto(e.target.files?.[0],"progress")}/></label>{photoPreview&&<img className="preview" src={photoPreview} alt="Your private progress photo"/>}<label className="upload-button">UPLOAD FOOD PHOTOS<input type="file" accept="image/*" multiple onChange={async e=>{for(const f of Array.from(e.target.files||[]))await handlePhoto(f,"food")}}/></label><div className="photo-grid">{foodPreviews.map((url,i)=><img key={i} src={url} alt="Private food journal photo"/>)}</div></section>
+                <section className="panel"><div className="task-title"><h3>05. PERSONAL PHOTO</h3></div><p className="subcopy">MARK THIS STANDARD COMPLETE WHEN YOU HAVE TAKEN YOUR PHOTO</p><label className="check-row"><input type="checkbox" checked={!!log.progress_photo_done || !!log.progress_photo_path} onChange={e=>updateLog({progress_photo_done:e.target.checked, ...(e.target.checked ? {} : {progress_photo_path:null})})}/> I took my progress photo today</label></section>
         <div className="save-row"><button className="primary" disabled={busy}>{busy?"SAVING…":"SAVE TODAY'S PROGRESS"} <ChevronRight size={17}/></button><p className={`autosave-status ${saveState === "error" ? "save-error" : ""}`} role="status">{saveState === "saving" ? "Saving your latest change…" : saveState === "error" ? <>Not saved: {saveError} <button type="button" className="text-button" onClick={() => { setSaveState("saving"); persistLog(log).catch(err => { setSaveState("error"); setSaveError(err.message || "Could not save your latest change."); }); }}>Retry save</button></> : "All changes saved automatically."}</p>{message&&<p className="notice">{message}</p>}</div>
       </form>}
       {tab==="crew" && <section className="panel crew-panel">
