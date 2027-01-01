@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { Activity, BookOpen, Camera, Check, ChevronRight, Droplets, Dumbbell, Flame, LogOut, Plus, RotateCcw, ShieldCheck, Users } from "lucide-react";
 
@@ -31,6 +31,13 @@ function App() {
   const [tab, setTab] = useState("today");
   const [startDate, setStartDate] = useState(today());
   const [log, setLog] = useState(blankLog());
+  const [saveState, setSaveState] = useState("saved");
+  const [saveError, setSaveError] = useState("");
+  const logRef = useRef(log);
+  const saveTimerRef = useRef(null);
+  const saveQueueRef = useRef(Promise.resolve());
+  const saveVersionRef = useRef(0);
+  logRef.current = log;
   const [history, setHistory] = useState([]);
   const [busy, setBusy] = useState(false);
   const [photoPreview, setPhotoPreview] = useState("");
@@ -307,7 +314,38 @@ async function loadLog() {
   }
 
 
-  async function updateLog(patch) { setLog(v => ({ ...v, ...patch })); }
+  async function persistLog(snapshot, version = saveVersionRef.current) {
+    const operation = async () => {
+      const payload = { ...snapshot, user_id: session.user.id, log_date: today(), updated_at: new Date().toISOString() };
+      const { error } = await supabase.from("daily_logs").upsert(payload, { onConflict: "user_id,log_date" });
+      if (error) throw error;
+      if (version === saveVersionRef.current) {
+        setSaveError("");
+        setSaveState("saved");
+      }
+    };
+    const queuedSave = saveQueueRef.current.catch(() => {}).then(operation);
+    saveQueueRef.current = queuedSave;
+    return queuedSave;
+  }
+
+  function updateLog(patch) {
+    const next = { ...logRef.current, ...patch };
+    logRef.current = next;
+    setLog(next);
+    const version = ++saveVersionRef.current;
+    setSaveState("saving");
+    setSaveError("");
+    clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      persistLog(next, version).catch(err => {
+        if (version === saveVersionRef.current) {
+          setSaveState("error");
+          setSaveError(err.message || "Could not save your latest change.");
+        }
+      });
+    }, 650);
+  }
 
   async function uploadFile(file, kind) {
     if (!file) return null;
@@ -402,7 +440,7 @@ async function loadLog() {
         <section className="panel"><div className="task-title"><BookOpen/><h3>03. KNOWLEDGE</h3></div><p className="subcopy">10 PAGES OF NON-FICTION READING</p><input placeholder="Book title" value={log.reading_book} onChange={e=>updateLog({reading_book:e.target.value})}/><label className="full-label">Pages read<input type="number" min="0" value={log.reading_pages} onChange={e=>updateLog({reading_pages:Number(e.target.value)})}/></label></section>
         <section className="panel"><div className="task-title"><Flame/><h3>04. NUTRITION</h3></div><p className="subcopy">FOLLOW YOUR CHOSEN DIET · NO CHEAT MEALS OR ALCOHOL</p><label className="check-row"><input type="checkbox" checked={log.diet_completed} onChange={e=>updateLog({diet_completed:e.target.checked})}/> I followed my diet today</label><textarea placeholder="Optional private food notes" value={log.food_notes} onChange={e=>updateLog({food_notes:e.target.value})}/></section>
         <section className="panel"><div className="task-title"><Camera/><h3>05. PERSONAL PHOTOS</h3></div><p className="subcopy">PRIVATE TO YOU — NEVER SHARED WITH THE GROUP</p><label className="upload-button"> <Camera size={17}/> UPLOAD PROGRESS PHOTO<input type="file" accept="image/*" capture="environment" onChange={e=>handlePhoto(e.target.files?.[0],"progress")}/></label>{photoPreview&&<img className="preview" src={photoPreview} alt="Your private progress photo"/>}<label className="upload-button">UPLOAD FOOD PHOTOS<input type="file" accept="image/*" multiple onChange={async e=>{for(const f of Array.from(e.target.files||[]))await handlePhoto(f,"food")}}/></label><div className="photo-grid">{foodPreviews.map((url,i)=><img key={i} src={url} alt="Private food journal photo"/>)}</div></section>
-        <div className="save-row"><button className="primary" disabled={busy}>{busy?"SAVING…":"SAVE TODAY'S PROGRESS"} <ChevronRight size={17}/></button>{message&&<p className="notice">{message}</p>}</div>
+        <div className="save-row"><button className="primary" disabled={busy}>{busy?"SAVING…":"SAVE TODAY'S PROGRESS"} <ChevronRight size={17}/></button><p className={`autosave-status ${saveState === "error" ? "save-error" : ""}`} role="status">{saveState === "saving" ? "Saving your latest change…" : saveState === "error" ? <>Not saved: {saveError} <button type="button" className="text-button" onClick={() => { setSaveState("saving"); persistLog(log).catch(err => { setSaveState("error"); setSaveError(err.message || "Could not save your latest change."); }); }}>Retry save</button></> : "All changes saved automatically."}</p>{message&&<p className="notice">{message}</p>}</div>
       </form>}
       {tab==="crew" && <section className="panel crew-panel">
         <p className="eyebrow">ACCOUNTABILITY / TOGETHER</p>
