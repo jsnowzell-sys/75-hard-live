@@ -125,7 +125,7 @@ useEffect(() => {
       const [messagesResult, reactionsResult, activityResult] = await Promise.all([
         supabase.from("group_messages").select("*").eq("group_id", groupId).order("created_at", { ascending: false }).limit(30),
         supabase.from("group_reactions").select("*").eq("group_id", groupId),
-        supabase.from("group_checkins").select("id, user_id, log_date, completed, tasks_done, day_number").eq("group_id", groupId).order("log_date", { ascending: false }).limit(30)
+        supabase.from("group_checkins").select("id, user_id, log_date, completed, tasks_done, day_number, challenge_program").eq("group_id", groupId).order("log_date", { ascending: false }).limit(30)
       ]);
 
       if (messagesResult.error) throw messagesResult.error;
@@ -481,7 +481,7 @@ async function loadLog(program = challengeProgram) {
             const checkinProgram=PROGRAMS[normalizeProgram(checkin?.challenge_program)];
             const standards=[
               {key:"water",icon:"💧",label:"Water",done:water>=checkinProgram.waterOz},
-              {key:"workout1",icon:"🏃",label:"Outdoor workout",done:!!checkin?.shared_workout1_done},
+              {key:"workout1",icon:"🏃",label:checkinProgram.workouts===2?"Outdoor workout":"Workout",done:!!checkin?.shared_workout1_done},
               ...(checkinProgram.workouts === 2 ? [{key:"workout2",icon:"🏋️",label:"Second workout",done:!!checkin?.shared_workout2_done}] : []),
               {key:"reading",icon:"📖",label:"Reading",done:!!checkin?.shared_reading_done},
               {key:"diet",icon:"🥗",label:"Diet",done:!!checkin?.shared_diet_done},
@@ -497,7 +497,7 @@ async function loadLog(program = challengeProgram) {
                   const state=done?"complete":partial?"partial":entry?"started":"empty";
                   const entryGoal=entry?PROGRAMS[normalizeProgram(entry.challenge_program)].total:6;
                   const detail=entry?(entry.tasks_done+" of "+entryGoal+" standards, "+(entry.shared_water_oz||0)+" ounces water"):"no check-in";
-                  return <button type="button" key={day} className={"crew-day "+state+(selectedDay===day?" selected":"")} aria-label={"Day "+day+": "+detail} title={"Day "+day+(entry?" · "+entry.tasks_done+"/6":" · no check-in")} onClick={()=>setSelectedCrewDays(current=>({...current,[member.id]:day}))}>{day}</button>;
+                  return <button type="button" key={day} className={"crew-day "+state+(selectedDay===day?" selected":"")} aria-label={"Day "+day+": "+detail} title={"Day "+day+(entry?" · "+entry.tasks_done+"/"+entryGoal:" · no check-in")} onClick={()=>setSelectedCrewDays(current=>({...current,[member.id]:day}))}>{day}</button>;
                 })}
               </div>
               <div className="crew-standard-grid">
