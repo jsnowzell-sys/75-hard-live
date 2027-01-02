@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";import { Activity, BookOpen
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+const today = () => new Date().toLocaleDateString("en-CA");
 const PROGRAMS = { hard: { label: "75 HARD", waterOz: 128, workouts: 2, total: 6 }, soft: { label: "75", waterOz: 102, workouts: 1, total: 5 } };
 const normalizeProgram = value => value === "soft" ? "soft" : "hard";
 const blankLog = (program = "hard") => ({ water_oz: 0, workout1_minutes: 0, workout1_type: "Outdoor walk", workout1_outdoor: true, workout2_minutes: 0, workout2_type: "Strength training", reading_pages: 0, reading_book: "", diet_completed: false, food_notes: "", progress_photo_done: false, progress_photo_path: null, food_photo_paths: [], challenge_program: normalizeProgram(program) });
