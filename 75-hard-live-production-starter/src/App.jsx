@@ -4,8 +4,12 @@ import { createClient } from "@supabase/supabase-js";import { Activity, BookOpen
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const today = () => new Date().toLocaleDateString("en-CA");const blankLog = () => ({ water_oz: 0, workout1_minutes: 0, workout1_type: "Outdoor walk", workout1_outdoor: true, workout2_minutes: 0, workout2_type: "Strength training", reading_pages: 0, reading_book: "", diet_completed: false, food_notes: "", progress_photo_done: false, progress_photo_path: null, food_photo_paths: [] });const tasksDone = l => [Number(l.water_oz) >= 128, Number(l.workout1_minutes) >= 45 && l.workout1_outdoor, Number(l.workout2_minutes) >= 45, Number(l.reading_pages) >= 10, !!l.diet_completed, !!l.progress_photo_done || !!l.progress_photo_path].filter(Boolean).length;
-const dayComplete = l => tasksDone(l) === 6;
+const PROGRAMS = { hard: { label: "75 HARD", waterOz: 128, workouts: 2, total: 6 }, soft: { label: "75", waterOz: 102, workouts: 1, total: 5 } };
+const normalizeProgram = value => value === "soft" ? "soft" : "hard";
+const blankLog = (program = "hard") => ({ water_oz: 0, workout1_minutes: 0, workout1_type: "Outdoor walk", workout1_outdoor: true, workout2_minutes: 0, workout2_type: "Strength training", reading_pages: 0, reading_book: "", diet_completed: false, food_notes: "", progress_photo_done: false, progress_photo_path: null, food_photo_paths: [], challenge_program: normalizeProgram(program) });
+const programFor = log => PROGRAMS[normalizeProgram(log?.challenge_program)];
+const tasksDone = log => { const program = programFor(log); return [Number(log.water_oz) >= program.waterOz, Number(log.workout1_minutes) >= 45 && (normalizeProgram(log.challenge_program) === "soft" || !!log.workout1_outdoor), ...(program.workouts === 2 ? [Number(log.workout2_minutes) >= 45] : []), Number(log.reading_pages) >= 10, !!log.diet_completed, !!log.progress_photo_done || !!log.progress_photo_path].filter(Boolean).length; };
+const dayComplete = log => tasksDone(log) === programFor(log).total;
 
 function App() {
   const [session, setSession] = useState(null);
@@ -27,6 +31,7 @@ function App() {
   const [inviteCode, setInviteCode] = useState("");
   const [tab, setTab] = useState("today");
   const [startDate, setStartDate] = useState(today());
+  const [challengeProgram, setChallengeProgram] = useState("hard");
   const [log, setLog] = useState(blankLog());
   const [saveState, setSaveState] = useState("saved");
   const [saveError, setSaveError] = useState("");
@@ -77,6 +82,8 @@ useEffect(() => {
   async function bootstrap() {
     setLoading(true); setMessage("");
     const uid = session.user.id;
+    const selectedProgram = normalizeProgram(session.user.user_metadata?.challenge_program);
+    setChallengeProgram(selectedProgram);
     const { data: profile } = await supabase.from("profiles").select("*").eq("id", uid).maybeSingle();
     if (!profile) await supabase.from("profiles").upsert({ id: uid, display_name: displayName || session.user.email?.split("@")[0] || "Member" });
     const { data: memberships, error } = await supabase.from("group_members").select("group_id, start_date, groups(id,name,invite_code,owner_id)").eq("user_id", uid);
@@ -89,7 +96,7 @@ useEffect(() => {
       await loadMembers(selected.id);
       await loadCrewWall(selected.id);
     } else { setActiveGroup(null); setMembers([]); }
-    await loadLog();
+    await loadLog(selectedProgram);
     setLoading(false);
   }
 
@@ -97,7 +104,7 @@ useEffect(() => {
     const { data, error } = await supabase.from("group_members").select("user_id, start_date, profiles(display_name)").eq("group_id", groupId);
     if (error) { setMessage(error.message); return; }
     setMembers((data || []).map(m => ({ id: m.user_id, name: m.profiles?.display_name || "Member", start_date: m.start_date })));
-    const statusFields = "user_id, log_date, completed, tasks_done, day_number, shared_water_oz, shared_workout1_done, shared_workout2_done, shared_reading_done, shared_diet_done, shared_progress_photo_done";
+    const statusFields = "user_id, log_date, completed, tasks_done, day_number, challenge_program, shared_water_oz, shared_workout1_done, shared_workout2_done, shared_reading_done, shared_diet_done, shared_progress_photo_done";
     const { data: statuses, error: statusError } = await supabase.from("group_checkins").select(statusFields).eq("group_id", groupId).order("day_number", { ascending: true });
     if (statusError) {
       const { data: legacyStatuses } = await supabase.from("group_checkins").select("user_id, log_date, completed, tasks_done, day_number").eq("group_id", groupId);
@@ -185,9 +192,9 @@ useEffect(() => {
       setMessage(err.message || "Could not update the reaction.");
     }
   }
-async function loadLog() {
+async function loadLog(program = challengeProgram) {
     const { data } = await supabase.from("daily_logs").select("*").eq("log_date", today()).maybeSingle();
-    setLog(data ? { ...blankLog(), ...data } : blankLog());
+    setLog(data ? { ...blankLog(program), ...data, challenge_program: normalizeProgram(program) } : blankLog(program));
     const { data: rows } = await supabase.from("daily_logs").select("*").order("log_date", { ascending: false }).limit(75);
     setHistory(rows || []);
     if (data?.progress_photo_path) loadPrivatePhoto(data.progress_photo_path, setPhotoPreview);
@@ -256,13 +263,17 @@ async function loadLog() {
   async function signIn(e) {
     e.preventDefault(); setBusy(true); setMessage("");
     const result = authMode === "signup"
-      ? await supabase.auth.signUp({ email, password, options: { data: { display_name: displayName } } })
+      ? await supabase.auth.signUp({ email, password, options: { data: { display_name: displayName, challenge_program: challengeProgram } } })
       : await supabase.auth.signInWithPassword({ email, password });
     const { error, data } = result;
     setBusy(false);
     if (error) setMessage(error.message);
     else if (authMode === "signup" && !data.session) setMessage("Check your email to confirm your account, then sign in.");
-    else setMessage("");
+    else {
+      const { error: preferenceError } = await supabase.auth.updateUser({ data: { challenge_program: challengeProgram } });
+      if (preferenceError) setMessage(preferenceError.message);
+      else { setChallengeProgram(challengeProgram); setMessage(""); }
+    }
   }
 
   
@@ -315,7 +326,7 @@ async function loadLog() {
 
   async function persistLog(snapshot, version = saveVersionRef.current) {
     const operation = async () => {
-      const payload = { ...snapshot, user_id: session.user.id, log_date: today(), updated_at: new Date().toISOString() };
+      const payload = { ...snapshot, challenge_program: normalizeProgram(challengeProgram), user_id: session.user.id, log_date: today(), updated_at: new Date().toISOString() };
       const { error } = await supabase.from("daily_logs").upsert(payload, { onConflict: "user_id,log_date" });
       if (error) throw error;
       if (version === saveVersionRef.current) {
@@ -329,11 +340,11 @@ async function loadLog() {
   }
 
   function updateLog(patch) {
-    const wasComplete = tasksDone(logRef.current) === 6;
+    const wasComplete = dayComplete(logRef.current);
     const next = { ...logRef.current, ...patch };
     logRef.current = next;
     setLog(next);
-    if (!wasComplete && tasksDone(next) === 6) {
+    if (!wasComplete && dayComplete(next)) {
       setCelebrating(true);
       clearTimeout(celebrationTimerRef.current);
       celebrationTimerRef.current = setTimeout(() => setCelebrating(false), 3200);
@@ -373,10 +384,10 @@ async function loadLog() {
         const offset = Math.floor((new Date(today() + "T12:00:00") - new Date(startDate + "T12:00:00")) / 86400000) + 1;
         const { error: checkinError } = await supabase.from("group_checkins").upsert({
           group_id: activeGroup.id, user_id: session.user.id, log_date: today(),
-          completed: dayComplete(data), tasks_done: tasksDone(data), day_number: Math.max(1, Math.min(75, offset)),
+          completed: dayComplete(data), tasks_done: tasksDone(data), challenge_program: normalizeProgram(challengeProgram), day_number: Math.max(1, Math.min(75, offset)),
           ...(crewProgressReady ? {
             shared_water_oz: Number(data.water_oz) || 0,
-            shared_workout1_done: Number(data.workout1_minutes) >= 45 && !!data.workout1_outdoor,
+            shared_workout1_done: Number(data.workout1_minutes) >= 45 && (normalizeProgram(challengeProgram) === "soft" || !!data.workout1_outdoor),
             shared_workout2_done: Number(data.workout2_minutes) >= 45,
             shared_reading_done: Number(data.reading_pages) >= 10,
             shared_diet_done: !!data.diet_completed,
@@ -422,11 +433,11 @@ async function loadLog() {
 
   if (!supabase) return <SetupScreen />;
   if (loading) return <div className="center-screen"><div className="spinner"/><p>LOADING YOUR CHALLENGE</p></div>;
-  if (!session) return <main className="auth-wrap"><div className="brand"><span>75</span>.HARD</div><p className="eyebrow">DISCIPLINE / DAILY</p><h1>SHOW UP.<br/><em>EVERY DAY.</em></h1><div className="auth-card"><h2>{authMode === "signup" ? "CREATE YOUR ACCOUNT" : "WELCOME BACK"}</h2><form onSubmit={signIn}>{authMode === "signup" && <input placeholder="Your name" value={displayName} onChange={e=>setDisplayName(e.target.value)} required/>}<input type="email" placeholder="Email address" value={email} onChange={e=>setEmail(e.target.value)} required/><input type="password" placeholder="Password (at least 8 characters)" minLength="8" value={password} onChange={e=>setPassword(e.target.value)} required/><button className="primary" disabled={busy}>{busy ? "PLEASE WAIT…" : authMode === "signup" ? "CREATE ACCOUNT" : "SIGN IN"} <ChevronRight size={16}/></button></form><button className="text-button" onClick={()=>setAuthMode(authMode==="signup"?"login":"signup")}>{authMode==="signup"?"Already have an account? Sign in":"New here? Create an account"}</button>{message && <p className="notice">{message}</p>}</div><p className="fineprint"><ShieldCheck size={14}/> Your photos are private to your account.</p></main>;
+  if (!session) return <main className="auth-wrap"><div className="brand"><span>75</span>.HARD</div><p className="eyebrow">DISCIPLINE / DAILY</p><h1>SHOW UP.<br/><em>EVERY DAY.</em></h1><div className="auth-card"><h2>{authMode === "signup" ? "CREATE YOUR ACCOUNT" : "WELCOME BACK"}</h2><fieldset className="program-picker"><legend>CHOOSE YOUR 75-DAY PROGRAM</legend><label className={challengeProgram === "hard" ? "program-option selected" : "program-option"}><input type="radio" name="challengeProgram" checked={challengeProgram === "hard"} onChange={()=>setChallengeProgram("hard")}/><span><strong>75 HARD</strong><small>128 oz water · two 45-minute workouts, one outdoors</small></span></label><label className={challengeProgram === "soft" ? "program-option selected" : "program-option"}><input type="radio" name="challengeProgram" checked={challengeProgram === "soft"} onChange={()=>setChallengeProgram("soft")}/><span><strong>75</strong><small>102 oz water · one 45-minute workout</small></span></label></fieldset><form onSubmit={signIn}>{authMode === "signup" && <input placeholder="Your name" value={displayName} onChange={e=>setDisplayName(e.target.value)} required/>}<input type="email" placeholder="Email address" value={email} onChange={e=>setEmail(e.target.value)} required/><input type="password" placeholder="Password (at least 8 characters)" minLength="8" value={password} onChange={e=>setPassword(e.target.value)} required/><button className="primary" disabled={busy}>{busy ? "PLEASE WAIT…" : authMode === "signup" ? "CREATE ACCOUNT" : "SIGN IN"} <ChevronRight size={16}/></button></form><button className="text-button" onClick={()=>setAuthMode(authMode==="signup"?"login":"signup")}>{authMode==="signup"?"Already have an account? Sign in":"New here? Create an account"}</button>{message && <p className="notice">{message}</p>}</div><p className="fineprint"><ShieldCheck size={14}/> Your photos are private to your account.</p></main>;
 
   return <main className="app-shell">
     {celebrating && <div className="celebration" role="status" aria-live="polite"><div className="celebration-card"><span aria-hidden="true">🎉</span><strong>DAY COMPLETE!</strong><span>All six standards done.</span></div><div className="confetti" aria-hidden="true">{Array.from({length:28},(_,i)=><i key={i} style={{"--piece":i}}/>)}</div></div>}
-    <header className="topbar"><div><div className="eyebrow">DISCIPLINE / DAILY</div><div className="brand">75<span>.HARD</span></div></div><button className="icon-button" onClick={signOut} title="Sign out"><LogOut size={18}/></button></header>
+    <header className="topbar"><div><div className="eyebrow">DISCIPLINE / DAILY</div><div className="brand">{challengeProgram === "hard" ? <>75<span>.HARD</span></> : <>75</>}</div></div><button className="icon-button" onClick={signOut} title="Sign out"><LogOut size={18}/></button></header>
     {!activeGroup ? <section className="onboard">
       <div className="hero-card"><p className="eyebrow">YOUR NEXT 75 DAYS</p><h1>NO ZERO<br/><em>DAYS.</em></h1><p>Build your challenge and bring your crew along.</p></div>
       <form className="panel form-stack" onSubmit={createGroup}><h2>CREATE A GROUP</h2><input value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Group name" required/><button className="primary" disabled={busy}>CREATE GROUP <ChevronRight size={16}/></button></form>
@@ -440,9 +451,9 @@ async function loadLog() {
       <section className="panel calendar-panel"><div className="section-heading"><div><h2>THE 75 DAY RUN</h2><p>YOUR JOURNEY AT A GLANCE</p></div><span className="tag">DAY {challengeDay}</span></div><div className="calendar">{Array.from({length:75},(_,i)=>{const d=new Date(startDate+"T12:00:00");d.setDate(d.getDate()+i);const key=d.toLocaleDateString("en-CA");const row=history.find(x=>x.log_date===key);const complete=row&&dayComplete(row);return <div key={i} className={`day-dot ${complete?"done":i+1===challengeDay?"current":""}`} title={`Day ${i+1}`}>{complete?<Check size={13}/>:i+1}</div>})}</div><div className="legend"><span><i className="green-dot"/> COMPLETE</span><span><i className="white-dot"/> TODAY</span><span><i className="grey-dot"/> UPCOMING</span></div></section>
       <nav className="tabs"><button className={tab==="today"?"selected":""} onClick={()=>setTab("today")}>TODAY</button><button className={tab==="crew"?"selected":""} onClick={()=>{setTab("crew");if(activeGroup)loadCrewWall(activeGroup.id)}}>THE CREW</button><button className={tab==="history"?"selected":""} onClick={()=>setTab("history")}>HISTORY</button></nav>
       {tab==="today" && <form onSubmit={saveDay} className="daily-form">
-        <div className="daily-title"><div><h2>WIN THE DAY.</h2><p>{new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</p></div><div className="score">{tasksDone(log)}/6 <small>STANDARDS</small></div></div>
-        <section className="panel"><div className="section-heading"><div className="task-title"><Droplets/> <h3>01. HYDRATION</h3></div><span className="tag">128 OZ</span></div><div className="water-total"><b>{log.water_oz}</b><span> / 128 OZ</span></div><div className="bar"><i style={{width:`${Math.min(100,log.water_oz/128*100)}%`}}/></div><div className="quick-add">{[8,16,24,32].map(v=><button type="button" key={v} onClick={()=>updateLog({water_oz:Number(log.water_oz)+v})}>+{v}</button>)}</div><input type="number" min="0" value={log.water_oz} onChange={e=>updateLog({water_oz:Number(e.target.value)})} aria-label="Water ounces"/></section>
-        <section className="panel"><div className="task-title"><Dumbbell/><h3>02. MOVEMENT</h3></div><p className="subcopy">TWO 45-MINUTE WORKOUTS · ONE OUTDOORS</p><div className="field-row"><label>Workout one — outdoors<select value={log.workout1_type} onChange={e=>updateLog({workout1_type:e.target.value})}><option>Outdoor walk</option><option>Run</option><option>Cycle</option><option>Hike</option><option>Other outdoor</option></select></label><label>Minutes<input type="number" min="0" value={log.workout1_minutes} onChange={e=>updateLog({workout1_minutes:Number(e.target.value)})}/></label></div><div className="field-row"><label>Workout two<select value={log.workout2_type} onChange={e=>updateLog({workout2_type:e.target.value})}><option>Strength training</option><option>Running</option><option>Walking</option><option>HIIT</option><option>Yoga</option><option>Other</option></select></label><label>Minutes<input type="number" min="0" value={log.workout2_minutes} onChange={e=>updateLog({workout2_minutes:Number(e.target.value)})}/></label></div><p className="hint">The sessions should be at least 3 hours apart.</p></section>
+        <div className="daily-title"><div><h2>WIN THE DAY.</h2><p>{new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</p></div><div className="score">{tasksDone(log)}/{programFor(log).total} <small>STANDARDS</small></div></div>
+        <section className="panel"><div className="section-heading"><div className="task-title"><Droplets/> <h3>01. HYDRATION</h3></div><span className="tag">{programFor(log).waterOz} OZ</span></div><div className="water-total"><b>{log.water_oz}</b><span> / {programFor(log).waterOz} OZ</span></div><div className="bar"><i style={{width:`${Math.min(100,log.water_oz/programFor(log).waterOz*100)}%`}}/></div><div className="quick-add">{[8,16,24,32].map(v=><button type="button" key={v} onClick={()=>updateLog({water_oz:Number(log.water_oz)+v})}>+{v}</button>)}</div><input type="number" min="0" value={log.water_oz} onChange={e=>updateLog({water_oz:Number(e.target.value)})} aria-label="Water ounces"/></section>
+        <section className="panel"><div className="task-title"><Dumbbell/><h3>02. MOVEMENT</h3></div><p className="subcopy">{challengeProgram === "hard" ? "TWO 45-MINUTE WORKOUTS · ONE OUTDOORS" : "ONE 45-MINUTE WORKOUT"}</p><div className="field-row"><label>{challengeProgram === "hard" ? "Workout one — outdoors" : "Workout"}<select value={log.workout1_type} onChange={e=>updateLog({workout1_type:e.target.value,workout1_outdoor:["Outdoor walk","Run","Cycle","Hike","Other outdoor"].includes(e.target.value)})}><option>Outdoor walk</option><option>Run</option><option>Cycle</option><option>Hike</option><option>Other outdoor</option>{challengeProgram === "soft" && <><option>Strength training</option><option>Walking</option><option>HIIT</option><option>Yoga</option><option>Other</option></>}</select></label><label>Minutes<input type="number" min="0" value={log.workout1_minutes} onChange={e=>updateLog({workout1_minutes:Number(e.target.value)})}/></label></div>{challengeProgram === "hard" && <><div className="field-row"><label>Workout two<select value={log.workout2_type} onChange={e=>updateLog({workout2_type:e.target.value})}><option>Strength training</option><option>Running</option><option>Walking</option><option>HIIT</option><option>Yoga</option><option>Other</option></select></label><label>Minutes<input type="number" min="0" value={log.workout2_minutes} onChange={e=>updateLog({workout2_minutes:Number(e.target.value)})}/></label></div><p className="hint">The sessions should be at least 3 hours apart.</p></>}</section>
         <section className="panel"><div className="task-title"><BookOpen/><h3>03. KNOWLEDGE</h3></div><p className="subcopy">10 PAGES OF NON-FICTION READING</p><input placeholder="Book title" value={log.reading_book} onChange={e=>updateLog({reading_book:e.target.value})}/><label className="full-label">Pages read<input type="number" min="0" value={log.reading_pages} onChange={e=>updateLog({reading_pages:Number(e.target.value)})}/></label></section>
         <section className="panel"><div className="task-title"><Flame/><h3>04. NUTRITION</h3></div><p className="subcopy">FOLLOW YOUR CHOSEN DIET · NO CHEAT MEALS OR ALCOHOL</p><label className="check-row"><input type="checkbox" checked={log.diet_completed} onChange={e=>updateLog({diet_completed:e.target.checked})}/> I followed my diet today</label><textarea placeholder="Optional private food notes" value={log.food_notes} onChange={e=>updateLog({food_notes:e.target.value})}/></section>
                 <section className="panel"><div className="task-title"><h3>05. PERSONAL PHOTO</h3></div><p className="subcopy">MARK THIS STANDARD COMPLETE WHEN YOU HAVE TAKEN YOUR PHOTO</p><label className="check-row"><input type="checkbox" checked={!!log.progress_photo_done || !!log.progress_photo_path} onChange={e=>updateLog({progress_photo_done:e.target.checked, ...(e.target.checked ? {} : {progress_photo_path:null})})}/> I took my progress photo today</label></section>
@@ -467,10 +478,11 @@ async function loadLog() {
             const selectedDay=selectedCrewDays[member.id]??latestDay;
             const checkin=rows.find(row=>Number(row.day_number)===selectedDay);
             const water=Number(checkin?.shared_water_oz)||0;
+            const checkinProgram=PROGRAMS[normalizeProgram(checkin?.challenge_program)];
             const standards=[
-              {key:"water",icon:"💧",label:"Water",done:water>=128},
+              {key:"water",icon:"💧",label:"Water",done:water>=checkinProgram.waterOz},
               {key:"workout1",icon:"🏃",label:"Outdoor workout",done:!!checkin?.shared_workout1_done},
-              {key:"workout2",icon:"🏋️",label:"Second workout",done:!!checkin?.shared_workout2_done},
+              ...(checkinProgram.workouts === 2 ? [{key:"workout2",icon:"🏋️",label:"Second workout",done:!!checkin?.shared_workout2_done}] : []),
               {key:"reading",icon:"📖",label:"Reading",done:!!checkin?.shared_reading_done},
               {key:"diet",icon:"🥗",label:"Diet",done:!!checkin?.shared_diet_done},
               {key:"photo",icon:"📸",label:"Progress photo",done:!!checkin?.shared_progress_photo_done}
@@ -480,17 +492,18 @@ async function loadLog() {
               <div className="crew-day-grid" role="group" aria-label={member.name+" 75 day progress"}>
                 {Array.from({length:75},(_,index)=>index+1).map(day=>{
                   const entry=rows.find(row=>Number(row.day_number)===day);
-                  const done=entry&&Number(entry.tasks_done)>=6;
+                  const done=entry&&Number(entry.tasks_done)>=PROGRAMS[normalizeProgram(entry.challenge_program)].total;
                   const partial=entry&&Number(entry.tasks_done)>0&&!done;
                   const state=done?"complete":partial?"partial":entry?"started":"empty";
-                  const detail=entry?(entry.tasks_done+" of 6 standards, "+(entry.shared_water_oz||0)+" ounces water"):"no check-in";
+                  const entryGoal=entry?PROGRAMS[normalizeProgram(entry.challenge_program)].total:6;
+                  const detail=entry?(entry.tasks_done+" of "+entryGoal+" standards, "+(entry.shared_water_oz||0)+" ounces water"):"no check-in";
                   return <button type="button" key={day} className={"crew-day "+state+(selectedDay===day?" selected":"")} aria-label={"Day "+day+": "+detail} title={"Day "+day+(entry?" · "+entry.tasks_done+"/6":" · no check-in")} onClick={()=>setSelectedCrewDays(current=>({...current,[member.id]:day}))}>{day}</button>;
                 })}
               </div>
               <div className="crew-standard-grid">
                 {standards.map(item=><div key={item.key} className={"crew-standard "+(item.done?"done":"")} title={item.label} aria-label={item.label+(item.done?" complete":" incomplete")}><span>{item.icon}</span><small>{item.label}</small></div>)}
               </div>
-              <div className="crew-water-progress"><div className="crew-water-label"><span>💧 WATER</span><strong>{water} / 128 OZ</strong></div><div className="crew-water-track" role="progressbar" aria-label={member.name+" water progress"} aria-valuemin="0" aria-valuemax="128" aria-valuenow={Math.min(128,water)}><i style={{width:Math.min(100,water/128*100)+"%"}}/></div></div>
+              <div className="crew-water-progress"><div className="crew-water-label"><span>💧 WATER</span><strong>{water} / {checkinProgram.waterOz} OZ</strong></div><div className="crew-water-track" role="progressbar" aria-label={member.name+" water progress"} aria-valuemin="0" aria-valuemax={checkinProgram.waterOz} aria-valuenow={Math.min(checkinProgram.waterOz,water)}><i style={{width:Math.min(100,water/checkinProgram.waterOz*100)+"%"}}/></div></div>
             </article>;
           })}
         </section>
@@ -516,10 +529,10 @@ async function loadLog() {
         <h3>RECENT CHECK-INS</h3>
         {crewActivity.length===0 && <p className="subcopy">No group check-ins yet.</p>}
         <div className="crew-activity">
-          {crewActivity.slice(0,12).map(checkin=>{const person=members.find(m=>m.id===checkin.user_id)?.name||"Crew member";return <div className="crew-activity-row" key={checkin.id||checkin.user_id+"-"+checkin.log_date}><span><strong>{person}</strong> · Day {checkin.day_number}</span><span>{checkin.completed?"Completed all 6 standards":checkin.tasks_done+"/6 standards"}</span><time>{new Date(checkin.log_date+"T12:00:00").toLocaleDateString()}</time></div>})}
+          {crewActivity.slice(0,12).map(checkin=>{const person=members.find(m=>m.id===checkin.user_id)?.name||"Crew member";return <div className="crew-activity-row" key={checkin.id||checkin.user_id+"-"+checkin.log_date}><span><strong>{person}</strong> · Day {checkin.day_number}</span><span>{checkin.completed?"Completed all standards":checkin.tasks_done+"/"+PROGRAMS[normalizeProgram(checkin.challenge_program)].total+" standards"}</span><time>{new Date(checkin.log_date+"T12:00:00").toLocaleDateString()}</time></div>})}
         </div>
       </section>}
-      {tab==="history" && <section className="panel"><h2>YOUR ARCHIVE.</h2>{history.length?history.map(row=><div className="history-row" key={row.id}><span>{row.log_date}</span><b className={dayComplete(row)?"green-text":""}>{dayComplete(row)?"COMPLETE":`${tasksDone(row)}/6`}</b></div>):<p className="subcopy">Your saved days will appear here.</p>}<label className="full-label">Challenge start date<input type="date" value={startDate} onChange={async e=>{setStartDate(e.target.value);if(activeGroup)await supabase.from("group_members").update({start_date:e.target.value}).eq("group_id",activeGroup.id).eq("user_id",session.user.id)}}/></label><div className="reset-progress"><h3>START OVER</h3><p>Erase your saved logs, private photos, and crew check-ins, then restart from today. Your account and group memberships will remain.</p><button type="button" className="danger-button" onClick={resetChallenge} disabled={busy}><RotateCcw size={15}/>{busy?"RESETTING…":"ERASE PROGRESS & RESTART"}</button></div></section>}
+      {tab==="history" && <section className="panel"><h2>YOUR ARCHIVE.</h2>{history.length?history.map(row=><div className="history-row" key={row.id}><span>{row.log_date}</span><b className={dayComplete(row)?"green-text":""}>{dayComplete(row)?"COMPLETE":`${tasksDone(row)}/${programFor(row).total}`}</b></div>):<p className="subcopy">Your saved days will appear here.</p>}<label className="full-label">Challenge start date<input type="date" value={startDate} onChange={async e=>{setStartDate(e.target.value);if(activeGroup)await supabase.from("group_members").update({start_date:e.target.value}).eq("group_id",activeGroup.id).eq("user_id",session.user.id)}}/></label><div className="reset-progress"><h3>START OVER</h3><p>Erase your saved logs, private photos, and crew check-ins, then restart from today. Your account and group memberships will remain.</p><button type="button" className="danger-button" onClick={resetChallenge} disabled={busy}><RotateCcw size={15}/>{busy?"RESETTING…":"ERASE PROGRESS & RESTART"}</button></div></section>}
       <p className="privacy-note"><ShieldCheck size={14}/> Private uploads. Shared accountability.</p>
     </>}
     {message && activeGroup && <div className="toast" role="status">{message}</div>}
